@@ -2,13 +2,16 @@ from fastapi import Depends, FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+
 from app.api.auth.router import router as auth_router
 from app.database.session import get_db
+from app.api.users.router import router as users_router
 
 app = FastAPI(
     title="PingMe API",
     version="0.1.0",
 )
+app.include_router(users_router)
 
 app.include_router(auth_router)
 

@@ -1,13 +1,21 @@
 from datetime import UTC, datetime, timedelta
 
 import jwt
+from jwt import InvalidTokenError
+from fastapi import Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordBearer
 from passlib.context import CryptContext
+
 
 from app.core.config import settings
 
 pwd_context = CryptContext(
     schemes=["argon2"],
     deprecated="auto",
+)
+
+oauth2_scheme = OAuth2PasswordBearer(
+    tokenUrl="/auth/login",
 )
 
 
@@ -51,3 +59,19 @@ def create_refresh_token(subject: str) -> str:
         settings.SECRET_KEY,
         algorithm=settings.ALGORITHM,
     )
+
+
+def decode_access_token(token: str) -> dict:
+    try:
+        payload = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM],
+        )
+        return payload
+
+    except InvalidTokenError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token",
+        )
