@@ -1,21 +1,25 @@
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database.session import get_db
 
 app = FastAPI(
     title="PingMe API",
-    description="Backend API for PingMe",
     version="0.1.0",
 )
 
 
 @app.get("/")
 async def root():
-    return {
-        "message": "Welcome to PingMe API"
-    }
+    return {"message": "Welcome to PingMe API"}
 
 
 @app.get("/health")
-async def health():
+async def health(db: AsyncSession = Depends(get_db)):
+    await db.execute(text("SELECT 1"))
+
     return {
-        "status": "healthy"
+        "status": "healthy",
+        "database": "connected",
     }
