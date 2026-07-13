@@ -30,8 +30,18 @@ class ConversationService:
         )
         return await self.conversation_repository.create(conversation)
 
-    async def get_conversation(self, conversation_id: UUID | str) -> Conversation | None:
-        return await self.conversation_repository.get_by_id(conversation_id)
+    async def get_conversation(self, conversation_id: UUID | str, user_id: UUID | str) -> Conversation:
+        conversation = await self.conversation_repository.get_by_id(conversation_id)
+        if not conversation:
+            raise ValueError("Conversation not found")
+        
+        if (
+            str(conversation.participant_1_id) != str(user_id)
+            and str(conversation.participant_2_id) != str(user_id)
+        ):
+            raise ValueError("Not a participant in this conversation")
+            
+        return conversation
 
     async def list_conversations(self, user_id: UUID | str) -> Sequence[Conversation]:
         return await self.conversation_repository.list_for_user(user_id)

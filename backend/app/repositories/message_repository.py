@@ -25,6 +25,12 @@ class MessageRepository:
         )
         return result.scalars().all()
 
+    async def get_by_id(self, message_id: UUID | str) -> Message | None:
+        result = await self.db.execute(
+            select(Message).where(Message.id == message_id)
+        )
+        return result.scalar_one_or_none()
+
     async def mark_read(self, message: Message) -> None:
         message.is_read = True
         await self.db.commit()

@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 import hashlib
-from jwt import InvalidTokenError
+from jwt import InvalidTokenError, ExpiredSignatureError
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from passlib.context import CryptContext
@@ -75,6 +75,11 @@ def decode_access_token(token: str) -> dict:
         )
         return payload
 
+    except ExpiredSignatureError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token expired",
+        )
     except InvalidTokenError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
