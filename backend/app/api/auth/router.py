@@ -4,6 +4,7 @@ from app.schemas.auth import LoginRequest, TokenResponse
 
 from app.database.session import get_db
 from app.repositories.user_repository import UserRepository
+from app.repositories.refresh_token_repository import RefreshTokenRepository
 from app.schemas.auth import MessageResponse, RegisterRequest
 from app.schemas.user import UserResponse
 from app.services.auth_service import AuthService
@@ -23,8 +24,13 @@ async def register(
     request: RegisterRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    repository = UserRepository(db)
-    service = AuthService(repository)
+    user_repository = UserRepository(db)
+    refresh_repository = RefreshTokenRepository(db)
+
+    service = AuthService(
+        user_repository,
+        refresh_repository,
+    )
 
     try:
         user = await service.register(request)
@@ -45,8 +51,13 @@ async def login(
     request: LoginRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    repository = UserRepository(db)
-    service = AuthService(repository)
+    user_repository = UserRepository(db)
+    refresh_repository = RefreshTokenRepository(db)
+
+    service = AuthService(
+        user_repository,
+        refresh_repository,
+    )
 
     try:
         return await service.login(request)
