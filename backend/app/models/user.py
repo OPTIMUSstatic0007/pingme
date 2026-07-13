@@ -1,8 +1,13 @@
 from datetime import datetime
+from typing import TYPE_CHECKING, List
 from uuid import UUID, uuid4
 
 from sqlalchemy import Boolean, DateTime, String
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+if TYPE_CHECKING:
+    from app.models.conversation import Conversation
+    from app.models.message import Message
 
 from app.database.base import Base
 
@@ -50,4 +55,18 @@ class User(Base):
         DateTime,
         default=datetime.utcnow,
         onupdate=datetime.utcnow,
+    )
+
+    conversations_as_user1: Mapped[List["Conversation"]] = relationship(
+        "Conversation",
+        foreign_keys="Conversation.participant_1_id",
+    )
+
+    conversations_as_user2: Mapped[List["Conversation"]] = relationship(
+        "Conversation",
+        foreign_keys="Conversation.participant_2_id",
+    )
+
+    messages: Mapped[List["Message"]] = relationship(
+        "Message",
     )
