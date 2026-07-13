@@ -25,7 +25,7 @@ class PingMeApp extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Temporary test screen — Sprint 6.1
+// Temporary test screen — Sprint 6.1 / 6.2
 // Remove once voice-call UI is implemented.
 // ---------------------------------------------------------------------------
 class MicTestScreen extends StatefulWidget {
@@ -37,10 +37,13 @@ class MicTestScreen extends StatefulWidget {
 
 class _MicTestScreenState extends State<MicTestScreen> {
   final WebRTCService _webrtc = WebRTCService();
-  String _status = 'Tap the button to request microphone access.';
-  bool _loading = false;
-  bool _initialized = false;
 
+  bool _loading = false;
+  bool _micInitialized = false;
+  bool _pcInitialized = false;
+  String _status = 'Tap the button to request microphone access.';
+
+  // Step 1 — Initialize microphone.
   Future<void> _initMic() async {
     setState(() {
       _loading = true;
@@ -49,16 +52,37 @@ class _MicTestScreenState extends State<MicTestScreen> {
 
     try {
       await _webrtc.initialize();
-
-      final stream = _webrtc.localStream;
-
       setState(() {
-        _status = 'Microphone initialized successfully';
-        _initialized = true;
+        _micInitialized = true;
+        _status = '✓ Microphone initialized\n\nNow initialize PeerConnection.';
       });
     } catch (e) {
       setState(() {
         _status = 'Microphone permission denied';
+      });
+    } finally {
+      setState(() => _loading = false);
+    }
+  }
+
+  // Step 2 — Initialize PeerConnection.
+  Future<void> _initPeerConnection() async {
+    setState(() {
+      _loading = true;
+      _status = 'Creating PeerConnection…';
+    });
+
+    try {
+      await _webrtc.initializePeerConnection();
+      setState(() {
+        _pcInitialized = true;
+        _status = '✓ Microphone initialized\n'
+            '✓ PeerConnection created\n'
+            '✓ Audio track attached';
+      });
+    } catch (e) {
+      setState(() {
+        _status = 'PeerConnection failed: $e';
       });
     } finally {
       setState(() => _loading = false);
@@ -74,7 +98,7 @@ class _MicTestScreenState extends State<MicTestScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Sprint 6.1 — Mic Test')),
+      appBar: AppBar(title: const Text('Sprint 6.2 — WebRTC Test')),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 32),
@@ -82,11 +106,17 @@ class _MicTestScreenState extends State<MicTestScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                _initialized ? Icons.mic : Icons.mic_none,
+                _pcInitialized
+                    ? Icons.phone_in_talk
+                    : _micInitialized
+                        ? Icons.mic
+                        : Icons.mic_none,
                 size: 64,
-                color: _initialized
+                color: _pcInitialized
                     ? Colors.greenAccent
-                    : Theme.of(context).colorScheme.primary,
+                    : _micInitialized
+                        ? Colors.amberAccent
+                        : Theme.of(context).colorScheme.primary,
               ),
               const SizedBox(height: 24),
               Text(
@@ -95,9 +125,12 @@ class _MicTestScreenState extends State<MicTestScreen> {
                 style: Theme.of(context).textTheme.bodyLarge,
               ),
               const SizedBox(height: 32),
+
+              // Step 1 button — Initialize Microphone
               FilledButton.icon(
-                onPressed: _loading || _initialized ? null : _initMic,
-                icon: _loading
+                onPressed:
+                    _loading || _micInitialized ? null : _initMic,
+                icon: _loading && !_micInitialized
                     ? const SizedBox(
                         width: 18,
                         height: 18,
@@ -106,8 +139,31 @@ class _MicTestScreenState extends State<MicTestScreen> {
                           color: Colors.white70,
                         ),
                       )
-                    : const Icon(Icons.mic),
+                    : Icon(
+                        _micInitialized ? Icons.check : Icons.mic,
+                      ),
                 label: const Text('Initialize Microphone'),
+              ),
+              const SizedBox(height: 16),
+
+              // Step 2 button — Initialize PeerConnection
+              FilledButton.icon(
+                onPressed: _loading || !_micInitialized || _pcInitialized
+                    ? null
+                    : _initPeerConnection,
+                icon: _loading && _micInitialized && !_pcInitialized
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white70,
+                        ),
+                      )
+                    : Icon(
+                        _pcInitialized ? Icons.check : Icons.phone_in_talk,
+                      ),
+                label: const Text('Initialize PeerConnection'),
               ),
             ],
           ),
