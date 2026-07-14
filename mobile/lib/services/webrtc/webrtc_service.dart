@@ -5,18 +5,20 @@ import 'package:permission_handler/permission_handler.dart';
 ///
 /// Sprint 6.1 — Microphone initialization.
 /// Sprint 6.2 — RTCPeerConnection foundation.
+/// Sprint 6.3 — SDP Offer/Answer creation and negotiation.
 ///
 /// Responsibilities:
 ///  - Request microphone permission
 ///  - Initialize a local audio-only [MediaStream]
 ///  - Create and configure an [RTCPeerConnection]
 ///  - Attach local audio tracks to the PeerConnection
+///  - Create SDP offers and answers
+///  - Set local/remote descriptions
 ///  - Log PeerConnection state changes
 ///
 /// Does **not** implement (yet):
-///  - Offer / Answer / SDP exchange
 ///  - ICE candidate exchange
-///  - Signaling (WebSocket)
+///  - Remote audio playback
 ///  - Video capture
 class WebRTCService {
   // ---------------------------------------------------------------------------
@@ -144,8 +146,6 @@ class WebRTCService {
   }
 
   /// Register PeerConnection callbacks that log state changes.
-  ///
-  /// Sprint 6.2: logging only — no signaling or ICE exchange.
   void _registerCallbacks() {
     final pc = _peerConnection!;
 
@@ -176,6 +176,93 @@ class WebRTCService {
   }
 
   // ---------------------------------------------------------------------------
+  // Sprint 6.3 — SDP Offer / Answer
+  // ---------------------------------------------------------------------------
+
+  /// Create an SDP offer and set it as the local description.
+  ///
+  /// Returns the offer as a map: `{ "sdp": "...", "type": "offer" }`.
+  ///
+  /// Must be called after [initializePeerConnection].
+  Future<Map<String, dynamic>> createOffer() async {
+    _ensurePeerConnection('createOffer');
+
+    final offer = await _peerConnection!.createOffer();
+    await _peerConnection!.setLocalDescription(offer);
+
+    final signalingState = _peerConnection!.signalingState;
+    print('[WebRTCService] Offer created.');
+    print('[WebRTCService] Local description set (offer).');
+    print('[WebRTCService] signalingState: $signalingState');
+
+    return {
+      'sdp': offer.sdp,
+      'type': offer.type,
+    };
+  }
+
+  /// Create an SDP answer and set it as the local description.
+  ///
+  /// Must be called after [setRemoteDescription] has been called with an offer.
+  ///
+  /// Returns the answer as a map: `{ "sdp": "...", "type": "answer" }`.
+  Future<Map<String, dynamic>> createAnswer() async {
+    _ensurePeerConnection('createAnswer');
+
+    final answer = await _peerConnection!.createAnswer();
+    await _peerConnection!.setLocalDescription(answer);
+
+    final signalingState = _peerConnection!.signalingState;
+    print('[WebRTCService] Answer created.');
+    print('[WebRTCService] Local description set (answer).');
+    print('[WebRTCService] signalingState: $signalingState');
+
+    return {
+      'sdp': answer.sdp,
+      'type': answer.type,
+    };
+  }
+
+  /// Set the remote SDP description received from the signaling server.
+  ///
+  /// [description] should contain `{ "sdp": "...", "type": "offer"|"answer" }`.
+  Future<void> setRemoteDescription(Map<String, dynamic> description) async {
+    _ensurePeerConnection('setRemoteDescription');
+
+    final sdp = RTCSessionDescription(
+      description['sdp'] as String,
+      description['type'] as String,
+    );
+
+    await _peerConnection!.setRemoteDescription(sdp);
+
+    final signalingState = _peerConnection!.signalingState;
+    print('[WebRTCService] Remote description set (${description['type']}).');
+    print('[WebRTCService] signalingState: $signalingState');
+  }
+
+  /// Close the PeerConnection without disposing the local stream.
+  ///
+  /// Used to end a call while keeping the service reusable.
+  Future<void> close() async {
+    if (_peerConnection != null) {
+      await _peerConnection!.close();
+      _peerConnection = null;
+      print('[WebRTCService] PeerConnection closed.');
+    }
+  }
+
+  /// Guard to ensure PeerConnection exists before SDP operations.
+  void _ensurePeerConnection(String caller) {
+    if (_peerConnection == null) {
+      throw StateError(
+        '[WebRTCService] Cannot call $caller — '
+        'PeerConnection not initialized. Call initializePeerConnection() first.',
+      );
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Resource cleanup
   // ---------------------------------------------------------------------------
 
@@ -185,11 +272,7 @@ class WebRTCService {
   /// never called.
   Future<void> dispose() async {
     // 1. Close PeerConnection first.
-    if (_peerConnection != null) {
-      await _peerConnection!.close();
-      _peerConnection = null;
-      print('[WebRTCService] PeerConnection closed.');
-    }
+    await close();
 
     // 2. Stop tracks and dispose local stream.
     if (_localStream != null) {

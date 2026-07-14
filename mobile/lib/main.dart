@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'services/signaling/signaling_service.dart';
 import 'services/webrtc/webrtc_service.dart';
 
 void main() {
@@ -19,154 +20,325 @@ class PingMeApp extends StatelessWidget {
         useMaterial3: true,
         brightness: Brightness.dark,
       ),
-      home: const MicTestScreen(),
+      home: const SignalingTestScreen(),
     );
   }
 }
 
 // ---------------------------------------------------------------------------
-// Temporary test screen — Sprint 6.1 / 6.2
-// Remove once voice-call UI is implemented.
+// Temporary test screen — Sprint 6.3
+// Tests SDP Offer/Answer negotiation over the existing WebSocket signaling
+// server. Remove once voice-call UI is implemented.
 // ---------------------------------------------------------------------------
-class MicTestScreen extends StatefulWidget {
-  const MicTestScreen({super.key});
+
+/// Default signaling server URL.
+/// Android emulator uses 10.0.2.2 to reach host localhost.
+const _kDefaultServerUrl = 'ws://10.0.2.2:8000';
+
+
+class SignalingTestScreen extends StatefulWidget {
+  const SignalingTestScreen({super.key});
 
   @override
-  State<MicTestScreen> createState() => _MicTestScreenState();
+  State<SignalingTestScreen> createState() => _SignalingTestScreenState();
 }
 
-class _MicTestScreenState extends State<MicTestScreen> {
+class _SignalingTestScreenState extends State<SignalingTestScreen> {
   final WebRTCService _webrtc = WebRTCService();
+  final SignalingService _signaling = SignalingService();
 
+  // UI state
   bool _loading = false;
-  bool _micInitialized = false;
-  bool _pcInitialized = false;
-  String _status = 'Tap the button to request microphone access.';
+  bool _initialized = false;
+  bool _connected = false;
+  String _status = 'Tap Initialize to start.';
+  final List<String> _log = [];
 
-  // Step 1 — Initialize microphone.
-  Future<void> _initMic() async {
+  // User IDs for testing
+  final _userIdController = TextEditingController(text: 'user1');
+  final _targetIdController = TextEditingController(text: 'user2');
+
+  // ---------------------------------------------------------------------------
+  // Step 1 — Initialize mic + PeerConnection
+  // ---------------------------------------------------------------------------
+  Future<void> _initialize() async {
     setState(() {
       _loading = true;
-      _status = 'Requesting microphone…';
+      _status = 'Initializing…';
     });
 
     try {
       await _webrtc.initialize();
+      _addLog('✓ Microphone initialized');
+
+      await _webrtc.initializePeerConnection();
+      _addLog('✓ PeerConnection created');
+      _addLog('✓ Audio track attached');
+
       setState(() {
-        _micInitialized = true;
-        _status = '✓ Microphone initialized\n\nNow initialize PeerConnection.';
+        _initialized = true;
+        _status = 'Ready. Connect to signaling server.';
       });
     } catch (e) {
-      setState(() {
-        _status = 'Microphone permission denied';
-      });
+      _addLog('✗ Init failed: $e');
+      setState(() => _status = 'Initialization failed: $e');
     } finally {
       setState(() => _loading = false);
     }
   }
 
-  // Step 2 — Initialize PeerConnection.
-  Future<void> _initPeerConnection() async {
+  // ---------------------------------------------------------------------------
+  // Step 2 — Connect to signaling server
+  // ---------------------------------------------------------------------------
+  Future<void> _connectSignaling() async {
     setState(() {
       _loading = true;
-      _status = 'Creating PeerConnection…';
+      _status = 'Connecting to signaling server…';
     });
 
     try {
-      await _webrtc.initializePeerConnection();
+      // Listen for incoming signaling messages.
+      _signaling.onMessage = _handleSignalingMessage;
+
+      await _signaling.connect(
+        userId: _userIdController.text,
+        serverUrl: _kDefaultServerUrl,
+      );
+
+      _addLog('✓ Connected as "${_userIdController.text}"');
+
       setState(() {
-        _pcInitialized = true;
-        _status = '✓ Microphone initialized\n'
-            '✓ PeerConnection created\n'
-            '✓ Audio track attached';
+        _connected = true;
+        _status = 'Connected. Ready to call.';
       });
     } catch (e) {
-      setState(() {
-        _status = 'PeerConnection failed: $e';
-      });
+      _addLog('✗ Signaling connection failed: $e');
+      setState(() => _status = 'Connection failed: $e');
     } finally {
       setState(() => _loading = false);
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Step 3 — Caller: create offer and send
+  // ---------------------------------------------------------------------------
+  Future<void> _callUser() async {
+    setState(() {
+      _loading = true;
+      _status = 'Creating offer…';
+    });
+
+    try {
+      final offer = await _webrtc.createOffer();
+      _addLog('✓ Offer created');
+      _addLog('  signalingState: ${_webrtc.peerConnection?.signalingState}');
+
+      _signaling.send(
+        recipientId: _targetIdController.text,
+        type: 'offer',
+        payload: offer,
+      );
+      _addLog('✓ Offer sent to "${_targetIdController.text}"');
+
+      setState(() => _status = 'Offer sent. Waiting for answer…');
+    } catch (e) {
+      _addLog('✗ Call failed: $e');
+      setState(() => _status = 'Call failed: $e');
+    } finally {
+      setState(() => _loading = false);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Handle incoming signaling messages
+  // ---------------------------------------------------------------------------
+  Future<void> _handleSignalingMessage(Map<String, dynamic> message) async {
+    final type = message['type'] as String;
+    final from = message['from'] as String;
+    final payload = message['payload'] as Map<String, dynamic>;
+
+    if (type == 'offer') {
+      _addLog('← Offer received from "$from"');
+
+      try {
+        // 1. Set remote description (the offer).
+        await _webrtc.setRemoteDescription(payload);
+        _addLog('✓ Remote description set (offer)');
+
+        // 2. Create an answer.
+        final answer = await _webrtc.createAnswer();
+        _addLog('✓ Answer created');
+        _addLog('  signalingState: ${_webrtc.peerConnection?.signalingState}');
+
+        // 3. Send the answer back.
+        _signaling.send(
+          recipientId: from,
+          type: 'answer',
+          payload: answer,
+        );
+        _addLog('✓ Answer sent to "$from"');
+
+        setState(() => _status = 'Answer sent. SDP negotiation complete.');
+      } catch (e) {
+        _addLog('✗ Failed to handle offer: $e');
+        setState(() => _status = 'Failed to handle offer: $e');
+      }
+    } else if (type == 'answer') {
+      _addLog('← Answer received from "$from"');
+
+      try {
+        await _webrtc.setRemoteDescription(payload);
+        _addLog('✓ Remote description set (answer)');
+        _addLog('  signalingState: ${_webrtc.peerConnection?.signalingState}');
+
+        setState(() => _status = 'SDP negotiation complete!');
+      } catch (e) {
+        _addLog('✗ Failed to handle answer: $e');
+        setState(() => _status = 'Failed to handle answer: $e');
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Helpers
+  // ---------------------------------------------------------------------------
+  void _addLog(String entry) {
+    setState(() => _log.add(entry));
   }
 
   @override
   void dispose() {
+    _signaling.disconnect();
     _webrtc.dispose();
+    _userIdController.dispose();
+    _targetIdController.dispose();
     super.dispose();
   }
 
+  // ---------------------------------------------------------------------------
+  // Build
+  // ---------------------------------------------------------------------------
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Sprint 6.2 — WebRTC Test')),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                _pcInitialized
-                    ? Icons.phone_in_talk
-                    : _micInitialized
-                        ? Icons.mic
-                        : Icons.mic_none,
-                size: 64,
-                color: _pcInitialized
-                    ? Colors.greenAccent
-                    : _micInitialized
-                        ? Colors.amberAccent
-                        : Theme.of(context).colorScheme.primary,
+      appBar: AppBar(title: const Text('Sprint 6.3 — SDP Test')),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // --- User ID fields ---
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _userIdController,
+                    decoration: const InputDecoration(
+                      labelText: 'My User ID',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    enabled: !_connected,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: _targetIdController,
+                    decoration: const InputDecoration(
+                      labelText: 'Target User ID',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            // --- Status ---
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(8),
               ),
-              const SizedBox(height: 24),
-              Text(
+              child: Text(
                 _status,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyLarge,
+                style: Theme.of(context).textTheme.bodyMedium,
               ),
-              const SizedBox(height: 32),
+            ),
+            const SizedBox(height: 16),
 
-              // Step 1 button — Initialize Microphone
-              FilledButton.icon(
-                onPressed:
-                    _loading || _micInitialized ? null : _initMic,
-                icon: _loading && !_micInitialized
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white70,
+            // --- Action buttons ---
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                // Initialize
+                FilledButton.icon(
+                  onPressed: _loading || _initialized ? null : _initialize,
+                  icon: Icon(_initialized ? Icons.check : Icons.mic),
+                  label: const Text('Initialize'),
+                ),
+                // Connect
+                FilledButton.icon(
+                  onPressed: _loading || !_initialized || _connected
+                      ? null
+                      : _connectSignaling,
+                  icon: Icon(_connected ? Icons.check : Icons.wifi),
+                  label: const Text('Connect'),
+                ),
+                // Call
+                FilledButton.icon(
+                  onPressed: _loading || !_connected ? null : _callUser,
+                  icon: const Icon(Icons.call),
+                  label: const Text('Call User'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            // --- Log output ---
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.black87,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: _log.isEmpty
+                    ? Text(
+                        'Logs will appear here…',
+                        style: TextStyle(
+                          color: Colors.grey.shade600,
+                          fontFamily: 'monospace',
+                          fontSize: 12,
                         ),
                       )
-                    : Icon(
-                        _micInitialized ? Icons.check : Icons.mic,
-                      ),
-                label: const Text('Initialize Microphone'),
-              ),
-              const SizedBox(height: 16),
-
-              // Step 2 button — Initialize PeerConnection
-              FilledButton.icon(
-                onPressed: _loading || !_micInitialized || _pcInitialized
-                    ? null
-                    : _initPeerConnection,
-                icon: _loading && _micInitialized && !_pcInitialized
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white70,
+                    : ListView.builder(
+                        itemCount: _log.length,
+                        itemBuilder: (context, index) => Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Text(
+                            _log[index],
+                            style: TextStyle(
+                              color: _log[index].startsWith('✗')
+                                  ? Colors.redAccent
+                                  : _log[index].startsWith('✓')
+                                      ? Colors.greenAccent
+                                      : _log[index].startsWith('←')
+                                          ? Colors.amberAccent
+                                          : Colors.white70,
+                              fontFamily: 'monospace',
+                              fontSize: 12,
+                            ),
+                          ),
                         ),
-                      )
-                    : Icon(
-                        _pcInitialized ? Icons.check : Icons.phone_in_talk,
                       ),
-                label: const Text('Initialize PeerConnection'),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
