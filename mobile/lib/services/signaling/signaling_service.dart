@@ -110,8 +110,6 @@ class SignalingService {
 
   /// Send one text JSON signaling message.
   ///
-  /// `flush` proves dart:io accepted the complete frame for writing; it does
-  /// not claim the remote peer received it.
   Future<void> send({
     required String recipientId,
     required String type,
@@ -134,8 +132,7 @@ class SignalingService {
     );
     try {
       _channel!.sink.add(encoded);
-      await socket.flush();
-      print('[SignalingService] Outbound frame accepted by dart:io.');
+      print('[SignalingService] Outbound frame queued for dart:io.');
     } catch (error, stackTrace) {
       print('[SignalingService] Send failed: $error');
       print('[SignalingService] Send stack trace: $stackTrace');
