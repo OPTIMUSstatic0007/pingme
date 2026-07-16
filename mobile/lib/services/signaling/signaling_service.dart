@@ -2,120 +2,160 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:web_socket_channel/io.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 /// WebSocket signaling service for WebRTC call negotiation.
 ///
-/// Sprint 6.3 — Connects to the FastAPI WebSocket server and relays
-/// SDP offer/answer messages between peers.
-///
-/// Message format (send):
-/// ```json
-/// { "to": "user2", "type": "offer"|"answer", "payload": { "sdp": "...", "type": "offer"|"answer" } }
-/// ```
-///
-/// Message format (receive):
-/// ```json
-/// { "from": "user1", "type": "offer"|"answer", "payload": { "sdp": "...", "type": "offer"|"answer" } }
-/// ```
+/// Client-to-server messages contain `to`, `type`, and `payload`. Relayed
+/// server-to-client messages contain `from`, `type`, and `payload`.
 class SignalingService {
   WebSocketChannel? _channel;
-  StreamSubscription? _subscription;
+  WebSocket? _socket;
+  StreamSubscription<dynamic>? _subscription;
+  String? _userId;
 
   /// Callback for incoming signaling messages.
-  /// The map will contain: { "from": ..., "type": ..., "payload": ... }
-  ///
-  /// Changed to Future-returning to properly handle async message processing.
   Future<void> Function(Map<String, dynamic> message)? onMessage;
 
-  /// Whether the WebSocket is currently connected.
-  bool get isConnected => _channel != null;
+  /// True only while the underlying dart:io socket is open.
+  bool get isConnected => _socket?.readyState == WebSocket.open;
 
   /// Connect to the signaling server as [userId].
-  ///
-  /// [serverUrl] should be the base WebSocket URL, e.g. `ws://10.0.2.2:8000`.
-  /// For Android emulator, use `10.0.2.2` to reach the host machine's localhost.
   Future<void> connect({
     required String userId,
     required String serverUrl,
   }) async {
+    if (isConnected) {
+      throw StateError('[SignalingService] Already connected as $_userId.');
+    }
+
     final uri = Uri.parse('$serverUrl/ws/$userId');
-    print('[SignalingService] Connecting to $uri …');
+    print('[SignalingService] Connecting to $uri...');
 
     try {
-      // Connect using dart:io WebSocket directly to disable compression
+      // Compression remains disabled because it was already ruled out during
+      // investigation. The trace below records the negotiated extension.
       final socket = await WebSocket.connect(
         uri.toString(),
         compression: CompressionOptions.compressionOff,
       );
-      
-      _channel = IOWebSocketChannel(socket);
+      socket.pingInterval = const Duration(seconds: 15);
 
-      // Wait for the connection to be established.
+      _socket = socket;
+      _userId = userId;
+      _channel = IOWebSocketChannel(socket);
       await _channel!.ready;
-      print('[SignalingService] Connected as "$userId".');
-    } catch (e) {
-      print('[SignalingService] Connection failed: $e');
+
+      print(
+        '[SignalingService] Connected as "$userId". '
+        'state=${socket.readyState}, protocol=${socket.protocol}, '
+        'extensions="${socket.extensions}", pingInterval=${socket.pingInterval}',
+      );
+    } catch (error, stackTrace) {
+      print('[SignalingService] Connection failed: $error');
+      print('[SignalingService] Connection stack trace: $stackTrace');
       _channel = null;
+      _socket = null;
+      _userId = null;
       rethrow;
     }
 
     _subscription = _channel!.stream.listen(
       (data) {
-         print('[SignalingService] Raw data received: ${(data as String).substring(0, (data.length > 100 ? 100 : data.length))}…');
+        print(
+          '[SignalingService] Inbound frame: '
+          'runtimeType=${data.runtimeType}, '
+          'utf8Bytes=${data is String ? utf8.encode(data).length : 'n/a'}',
+        );
         try {
-          final message = jsonDecode(data) as Map<String, dynamic>;
-          print('[SignalingService] Received: ${message['type']} from ${message['from']}');
-          // Call the async handler and catch any errors.
+          if (data is! String) {
+            throw FormatException('Expected a text frame, got ${data.runtimeType}');
+          }
+          final decoded = jsonDecode(data);
+          if (decoded is! Map) {
+            throw const FormatException('Expected a JSON object');
+          }
+          final message = Map<String, dynamic>.from(decoded);
+          print(
+            '[SignalingService] Received: ${message['type']} '
+            'from ${message['from']}',
+          );
           onMessage?.call(message).catchError((error, stackTrace) {
             print('[SignalingService] Error in onMessage handler: $error');
-            print('[SignalingService] Stack trace: $stackTrace');
+            print('[SignalingService] Handler stack trace: $stackTrace');
           });
-        } catch (e) {
-           print('[SignalingService] Failed to parse message: $e');
+        } catch (error, stackTrace) {
+          print('[SignalingService] Failed to parse message: $error');
+          print('[SignalingService] Parse stack trace: $stackTrace');
         }
       },
-      onError: (error) {
+      onError: (Object error, StackTrace stackTrace) {
         print('[SignalingService] Stream error: $error');
+        print('[SignalingService] Stream error stack trace: $stackTrace');
       },
       onDone: () {
-        print('[SignalingService] Stream closed. closeCode=${_channel?.closeCode}, closeReason=${_channel?.closeReason}');
+        final socket = _socket;
+        print(
+          '[SignalingService] Stream closed. '
+          'user=$_userId, state=${socket?.readyState}, '
+          'closeCode=${socket?.closeCode}, closeReason=${socket?.closeReason}',
+        );
         _channel = null;
+        _socket = null;
+        _userId = null;
       },
     );
   }
 
-  /// Send a signaling message to [recipientId].
-  void send({
+  /// Send one text JSON signaling message.
+  ///
+  /// `flush` proves dart:io accepted the complete frame for writing; it does
+  /// not claim the remote peer received it.
+  Future<void> send({
     required String recipientId,
     required String type,
     required Map<String, dynamic> payload,
-  }) {
-    if (_channel == null) {
-      print('[SignalingService] Cannot send — not connected.');
+  }) async {
+    final socket = _socket;
+    if (socket == null || socket.readyState != WebSocket.open) {
+      print('[SignalingService] Cannot send - not connected.');
       return;
     }
 
-    final message = {
+    final encoded = jsonEncode({
       'to': recipientId,
       'type': type,
       'payload': payload,
-    };
-
-    final encoded = jsonEncode(message);
-    print('[SignalingService] Sending: $type to $recipientId (${encoded.length} bytes)');
-    _channel!.sink.add(encoded);
-    print('[SignalingService] Sent successfully.');
+    });
+    print(
+      '[SignalingService] Outbound frame: type=$type, to=$recipientId, '
+      'utf8Bytes=${utf8.encode(encoded).length}, state=${socket.readyState}',
+    );
+    try {
+      _channel!.sink.add(encoded);
+      await socket.flush();
+      print('[SignalingService] Outbound frame accepted by dart:io.');
+    } catch (error, stackTrace) {
+      print('[SignalingService] Send failed: $error');
+      print('[SignalingService] Send stack trace: $stackTrace');
+      rethrow;
+    }
   }
 
-  /// Disconnect from the signaling server.
+  /// Disconnect from the signaling server intentionally.
   Future<void> disconnect() async {
-    print('[SignalingService] Disconnecting…');
+    final socket = _socket;
+    print(
+      '[SignalingService] Disconnecting intentionally. '
+      'user=$_userId, state=${socket?.readyState}',
+    );
     await _subscription?.cancel();
     _subscription = null;
-    await _channel?.sink.close();
+    await socket?.close(WebSocketStatus.normalClosure, 'client dispose');
     _channel = null;
+    _socket = null;
+    _userId = null;
     print('[SignalingService] Disconnected.');
   }
 }

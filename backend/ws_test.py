@@ -14,6 +14,7 @@ The server must be running on localhost:8000.
 
 import asyncio
 import json
+import os
 import websockets
 
 
@@ -37,8 +38,9 @@ FAKE_SDP = (
 
 
 async def main():
-    uri1 = "ws://localhost:8001/ws/test_user1"
-    uri2 = "ws://localhost:8001/ws/test_user2"
+    base_url = os.environ.get("SIGNALING_WS_BASE", "ws://127.0.0.1:8000").rstrip("/")
+    uri1 = f"{base_url}/ws/test_user1"
+    uri2 = f"{base_url}/ws/test_user2"
 
     print("[TEST] Connecting client1 to %s..." % uri1)
     ws1 = await websockets.connect(uri1)
@@ -72,15 +74,19 @@ async def main():
         print("[TEST] OK Payload size: %d bytes" % len(json.dumps(data.get('payload', {}))))
         print("")
         print("[TEST] ==============================")
-        print("[TEST] PASS -- SERVER RELAY WORKS")
+        assert data == {
+            "from": "test_user1",
+            "type": "offer",
+            "payload": offer_msg["payload"],
+        }
+        print("[TEST] PASS -- DIRECT FASTAPI/UVICORN RELAY WORKS")
         print("[TEST] ==============================")
-        print("[TEST] The issue is NOT in the server.")
-        print("[TEST] The issue is in Flutter's WebSocket client.")
+        print("[TEST] This validates the backend path only; it does not test Android.")
     except asyncio.TimeoutError:
         print("[TEST] FAIL -- TIMEOUT, client2 received nothing after 5 seconds")
         print("")
         print("[TEST] ==============================")
-        print("[TEST] FAIL -- SERVER RELAY BROKEN")
+        print("[TEST] FAIL -- DIRECT FASTAPI/UVICORN RELAY BROKEN")
         print("[TEST] ==============================")
         print("[TEST] The issue IS in the server.")
 

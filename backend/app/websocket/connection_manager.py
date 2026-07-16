@@ -12,9 +12,12 @@ class ConnectionManager:
         await websocket.accept()
         self.active_connections[user_id] = websocket
 
-    def disconnect(self, user_id: str):
-        if user_id in self.active_connections:
+    def disconnect(self, user_id: str, websocket: WebSocket) -> bool:
+        """Remove this exact connection without evicting a newer same-ID peer."""
+        if self.active_connections.get(user_id) is websocket:
             del self.active_connections[user_id]
+            return True
+        return False
 
     async def send_personal_message(self, message: str, user_id: str):
         if user_id in self.active_connections:

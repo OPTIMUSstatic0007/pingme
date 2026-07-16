@@ -133,7 +133,7 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
       _addLog('✓ Offer created');
       _addLog('  signalingState: ${_webrtc.peerConnection?.signalingState}');
 
-      _signaling.send(
+      await _signaling.send(
         recipientId: _targetIdController.text,
         type: 'offer',
         payload: offer,
@@ -171,7 +171,7 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
         _addLog('  signalingState: ${_webrtc.peerConnection?.signalingState}');
 
         // 3. Send the answer back.
-        _signaling.send(
+        await _signaling.send(
           recipientId: from,
           type: 'answer',
           payload: answer,
