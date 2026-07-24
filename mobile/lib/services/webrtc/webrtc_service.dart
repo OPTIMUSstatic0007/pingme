@@ -352,6 +352,61 @@ class WebRTCService {
   }
 
   // ---------------------------------------------------------------------------
+  // Sprint 7.2 — Call termination & audio routing
+  // ---------------------------------------------------------------------------
+
+  /// End the current call: close PeerConnection, reset audio route, and clear
+  /// orchestration callbacks.
+  ///
+  /// The local microphone stream ([_localStream]) is **preserved** so a new
+  /// PeerConnection can be created without re-requesting permission.
+  ///
+  /// This is the single cleanup entry-point. All end-of-call paths (local
+  /// hang-up, remote hang-up, future timeout/busy/failure) should use this.
+  Future<void> endCall() async {
+    print('[WebRTCService] endCall() — starting cleanup…');
+
+    // 1. Close PeerConnection + flush ICE state (existing method).
+    await close();
+
+    // 2. Reset audio route back to system default.
+    await _setAudioRouteToDefault();
+
+    // 3. Clear orchestration callbacks to avoid stale references.
+    onIceCandidate = null;
+    onRemoteTrack = null;
+
+    print('[WebRTCService] endCall() complete. Ready for re-initialization.');
+  }
+
+  /// Route audio output to the phone earpiece.
+  ///
+  /// Called when a call connects (remote audio track received). Isolated
+  /// behind a helper so the implementation can be swapped (e.g. to
+  /// `flutter_incall_manager`) without touching the call lifecycle.
+  Future<void> setAudioRouteToEarpiece() async {
+    try {
+      await Helper.setSpeakerphoneOn(false);
+      print('[WebRTCService] Audio routed to earpiece.');
+    } catch (e) {
+      print('[WebRTCService] Earpiece routing failed: $e');
+    }
+  }
+
+  /// Restore the default audio route (loudspeaker / system default).
+  ///
+  /// Called during [endCall] cleanup. Isolated behind a helper for the same
+  /// reason as [setAudioRouteToEarpiece].
+  Future<void> _setAudioRouteToDefault() async {
+    try {
+      await Helper.setSpeakerphoneOn(true);
+      print('[WebRTCService] Audio route reset to default.');
+    } catch (e) {
+      print('[WebRTCService] Audio route reset failed: $e');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Sprint 6.4 — ICE Candidate Exchange
   // ---------------------------------------------------------------------------
 
