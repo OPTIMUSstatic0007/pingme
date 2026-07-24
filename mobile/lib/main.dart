@@ -92,50 +92,8 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
       );
       _addLog('✓ PeerConnection config verified');
 
-      // Sprint 6.4 — Wire up ICE candidate emission.
-      // Every locally generated candidate is serialized and sent to the
-      // target peer via the existing signaling channel.
-      _webrtc.onIceCandidate = (RTCIceCandidate candidate) {
-        final target = _targetIdController.text;
-
-        // Serialize all available fields for the remote peer.
-        final payload = <String, dynamic>{
-          'candidate': candidate.candidate,
-          'sdpMid': candidate.sdpMid,
-          'sdpMLineIndex': candidate.sdpMLineIndex,
-        };
-
-        print(
-          '[main] Outbound ICE candidate payload: '
-          'candidate=${candidate.candidate}, '
-          'sdpMid=${candidate.sdpMid}, '
-          'sdpMLineIndex=${candidate.sdpMLineIndex}, '
-          'to=$target',
-        );
-
-        _signaling.send(
-          recipientId: target,
-          type: 'ice-candidate',
-          payload: payload,
-        ).then((_) {
-          _addLog('✓ ICE candidate sent to "$target"');
-        }).catchError((Object error, StackTrace stackTrace) {
-          _addLog('✗ ICE candidate send failed: $error');
-          print('[main] ICE candidate send failed: $error');
-          print('[main] ICE candidate send stack trace: $stackTrace');
-        });
-      };
-
-      // Sprint 6.4 verification — Wire up remote track callback.
-      _webrtc.onRemoteTrack = (RTCTrackEvent event) {
-        final track = event.track;
-        _addLog('← Remote track: kind=${track.kind} '
-            'enabled=${track.enabled} muted=${track.muted}');
-        if (track.kind == 'audio') {
-          setState(() =>
-            _status = 'Remote audio track received! Call may be active.');
-        }
-      };
+      // Wire up WebRTC callbacks (ICE + remote track).
+      _wireWebrtcCallbacks();
 
       setState(() {
         _initialized = true;
@@ -182,6 +140,70 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   }
 
   // ---------------------------------------------------------------------------
+  // WebRTC callback wiring (extracted for re-use after cleanup)
+  // ---------------------------------------------------------------------------
+
+  /// Wire up [onIceCandidate] and [onRemoteTrack] callbacks on
+  /// [WebRTCService]. Called once during [_initialize] and again after
+  /// [_endCall] re-creates the PeerConnection.
+  void _wireWebrtcCallbacks() {
+    // Sprint 6.4 — Wire up ICE candidate emission.
+    // Every locally generated candidate is serialized and sent to the
+    // target peer via the existing signaling channel.
+    _webrtc.onIceCandidate = (RTCIceCandidate candidate) {
+      final target = _targetIdController.text;
+
+      // Serialize all available fields for the remote peer.
+      final payload = <String, dynamic>{
+        'candidate': candidate.candidate,
+        'sdpMid': candidate.sdpMid,
+        'sdpMLineIndex': candidate.sdpMLineIndex,
+      };
+
+      print(
+        '[main] Outbound ICE candidate payload: '
+        'candidate=${candidate.candidate}, '
+        'sdpMid=${candidate.sdpMid}, '
+        'sdpMLineIndex=${candidate.sdpMLineIndex}, '
+        'to=$target',
+      );
+
+      _signaling.send(
+        recipientId: target,
+        type: 'ice-candidate',
+        payload: payload,
+      ).then((_) {
+        _addLog('✓ ICE candidate sent to "$target"');
+      }).catchError((Object error, StackTrace stackTrace) {
+        _addLog('✗ ICE candidate send failed: $error');
+        print('[main] ICE candidate send failed: $error');
+        print('[main] ICE candidate send stack trace: $stackTrace');
+      });
+    };
+
+    // Sprint 6.4 verification — Wire up remote track callback.
+    // Sprint 7.2 — Route audio to earpiece when remote audio arrives.
+    _webrtc.onRemoteTrack = (RTCTrackEvent event) {
+      final track = event.track;
+      _addLog('← Remote track: kind=${track.kind} '
+          'enabled=${track.enabled} muted=${track.muted}');
+      if (track.kind == 'audio') {
+        // Sprint 7.2 — Route audio to earpiece.
+        _webrtc.setAudioRouteToEarpiece().then((_) {
+          _addLog('✓ Audio routed to earpiece');
+        }).catchError((Object e) {
+          _addLog('✗ Earpiece routing failed: $e');
+        });
+
+        if (mounted) {
+          setState(() =>
+            _status = 'In call — audio active (earpiece).');
+        }
+      }
+    };
+  }
+
+  // ---------------------------------------------------------------------------
   // Sprint 7.1 — Call invitation helpers
   // ---------------------------------------------------------------------------
 
@@ -190,6 +212,7 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   /// Centralised cleanup avoids duplicated reset logic across accept, reject,
   /// cancel, and error paths.
   void _resetCallState() {
+    if (!mounted) return;
     setState(() {
       _callState = CallState.idle;
       _remoteCallerId = null;
@@ -293,6 +316,70 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
     }
 
     _resetCallState();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sprint 7.2 — Call termination
+  // ---------------------------------------------------------------------------
+
+  /// End the current call, clean up WebRTC resources, re-create the
+  /// PeerConnection, and return to [CallState.idle].
+  ///
+  /// This is the **single cleanup entry-point** for all end-of-call paths:
+  /// local hang-up, remote hang-up, and future timeout/busy/failure.
+  ///
+  /// Set [sendHangup] to `true` when the local user initiates the hang-up
+  /// (so the remote peer is notified). Set to `false` when responding to an
+  /// incoming `hangup` message (no need to echo it back).
+  Future<void> _endCall({required bool sendHangup}) async {
+    print('[main] _endCall() — sendHangup=$sendHangup');
+    _addLog('▶ Ending call…');
+
+    // 1. Notify remote peer if this is a local hang-up.
+    if (sendHangup) {
+      final target = _remoteCallerId ?? _targetIdController.text;
+      print('[main] Sending HANGUP to "$target"');
+      try {
+        await _signaling.send(
+          recipientId: target,
+          type: 'hangup',
+          payload: <String, dynamic>{},
+        );
+        print('[main] Sent HANGUP to "$target"');
+        _addLog('✓ Hangup sent to "$target"');
+      } catch (e) {
+        _addLog('✗ Failed to send hangup: $e');
+        print('[main] Failed to send HANGUP: $e');
+      }
+    }
+
+    // 2. Tear down WebRTC (PeerConnection, audio route, callbacks).
+    _addLog('▶ Closing PeerConnection…');
+    await _webrtc.endCall();
+    _addLog('✓ PeerConnection closed');
+
+    // 3. Re-create PeerConnection so user can call again immediately.
+    try {
+      _addLog('▶ Re-creating PeerConnection…');
+      await _webrtc.initializePeerConnection();
+      _addLog('✓ PeerConnection re-created');
+
+      // 4. Re-wire callbacks for the new PeerConnection.
+      _wireWebrtcCallbacks();
+      _addLog('✓ Callbacks re-wired');
+    } catch (e) {
+      _addLog('✗ PeerConnection re-creation failed: $e');
+      print('[main] PeerConnection re-creation failed: $e');
+      // Graceful degradation: user will need to press Initialize.
+      if (mounted) {
+        setState(() => _initialized = false);
+      }
+    }
+
+    // 5. Reset call state → idle.
+    _resetCallState();
+    _addLog('✓ Cleanup complete. Ready for next call.');
+    print('[main] _endCall() complete. State=idle.');
   }
 
   // ---------------------------------------------------------------------------
@@ -436,6 +523,17 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
       _resetCallState();
       _addLog('ℹ Call cancelled by caller. Returned to idle.');
     }
+
+    // -----------------------------------------------------------------------
+    // Sprint 7.2 — Call termination
+    // -----------------------------------------------------------------------
+    else if (type == 'hangup') {
+      print('[main] Received HANGUP from "$from"');
+      _addLog('← Hang up from "$from"');
+
+      await _endCall(sendHangup: false);
+      _addLog('ℹ Call ended by remote. Returned to idle.');
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -460,7 +558,7 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Sprint 7.1 — Call Invitation')),
+      appBar: AppBar(title: const Text('Sprint 7.2 — Call Lifecycle')),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -617,6 +715,40 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
                       onPressed: _acceptCall,
                       icon: const Icon(Icons.call, color: Colors.white),
                       label: const Text('Accept'),
+                    ),
+                  ],
+                ),
+              ),
+
+            // --- Sprint 7.2: In-call banner with End Call ---
+            if (_callState == CallState.inCall)
+              Container(
+                margin: const EdgeInsets.only(top: 12),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: Colors.red.shade900,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                      color: Colors.redAccent.withValues(alpha: 0.5)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.phone_in_talk, color: Colors.greenAccent),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Text(
+                        'In Call',
+                        style: TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                    ),
+                    FilledButton.icon(
+                      onPressed: () => _endCall(sendHangup: true),
+                      icon: const Icon(Icons.call_end, color: Colors.white),
+                      label: const Text('End Call'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.redAccent,
+                      ),
                     ),
                   ],
                 ),

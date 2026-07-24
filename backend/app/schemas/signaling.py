@@ -15,5 +15,6 @@ class SignalingMessage(BaseModel):
         "accept",
         "reject",
         "cancel",
+        "hangup",
     ]
     payload: dict
