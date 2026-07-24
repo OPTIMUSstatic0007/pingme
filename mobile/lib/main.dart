@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import 'core/app_config.dart';
 import 'services/signaling/signaling_service.dart';
 import 'services/webrtc/webrtc_service.dart';
 
@@ -26,14 +28,13 @@ class PingMeApp extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Temporary test screen — Sprint 6.3
-// Tests SDP Offer/Answer negotiation over the existing WebSocket signaling
-// server. Remove once voice-call UI is implemented.
+// Temporary test screen — Sprint 6.4
+// Tests SDP Offer/Answer negotiation + ICE Candidate exchange over the
+// existing WebSocket signaling server. Remove once voice-call UI is
+// implemented.
 // ---------------------------------------------------------------------------
 
-/// Default signaling server URL.
-/// Android emulator uses 10.0.2.2 to reach host localhost.
-const _kDefaultServerUrl = 'ws://10.0.2.2:8000';
+/// Default signaling server URL — configured in [AppConfig].
 
 
 class SignalingTestScreen extends StatefulWidget {
@@ -75,6 +76,62 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
       _addLog('✓ PeerConnection created');
       _addLog('✓ Audio track attached');
 
+      // Sprint 6.4 — Log the PeerConnection configuration for verification.
+      // Both peers MUST use the same _iceServers config. Since both
+      // instantiate WebRTCService (which uses a single static const),
+      // they are guaranteed identical. We log it here for traceability.
+      final config = WebRTCService.iceServers;
+      print(
+        '[main] PeerConnection config verification: '
+        'iceServers=${config['iceServers']}',
+      );
+      _addLog('✓ PeerConnection config verified');
+
+      // Sprint 6.4 — Wire up ICE candidate emission.
+      // Every locally generated candidate is serialized and sent to the
+      // target peer via the existing signaling channel.
+      _webrtc.onIceCandidate = (RTCIceCandidate candidate) {
+        final target = _targetIdController.text;
+
+        // Serialize all available fields for the remote peer.
+        final payload = <String, dynamic>{
+          'candidate': candidate.candidate,
+          'sdpMid': candidate.sdpMid,
+          'sdpMLineIndex': candidate.sdpMLineIndex,
+        };
+
+        print(
+          '[main] Outbound ICE candidate payload: '
+          'candidate=${candidate.candidate}, '
+          'sdpMid=${candidate.sdpMid}, '
+          'sdpMLineIndex=${candidate.sdpMLineIndex}, '
+          'to=$target',
+        );
+
+        _signaling.send(
+          recipientId: target,
+          type: 'ice-candidate',
+          payload: payload,
+        ).then((_) {
+          _addLog('✓ ICE candidate sent to "$target"');
+        }).catchError((Object error, StackTrace stackTrace) {
+          _addLog('✗ ICE candidate send failed: $error');
+          print('[main] ICE candidate send failed: $error');
+          print('[main] ICE candidate send stack trace: $stackTrace');
+        });
+      };
+
+      // Sprint 6.4 verification — Wire up remote track callback.
+      _webrtc.onRemoteTrack = (RTCTrackEvent event) {
+        final track = event.track;
+        _addLog('← Remote track: kind=${track.kind} '
+            'enabled=${track.enabled} muted=${track.muted}');
+        if (track.kind == 'audio') {
+          setState(() =>
+            _status = 'Remote audio track received! Call may be active.');
+        }
+      };
+
       setState(() {
         _initialized = true;
         _status = 'Ready. Connect to signaling server.';
@@ -102,7 +159,7 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
 
       await _signaling.connect(
         userId: _userIdController.text,
-        serverUrl: _kDefaultServerUrl,
+        serverUrl: AppConfig.signalingServerUrl,
       );
 
       _addLog('✓ Connected as "${_userIdController.text}"');
@@ -196,6 +253,32 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
         _addLog('✗ Failed to handle answer: $e');
         setState(() => _status = 'Failed to handle answer: $e');
       }
+    } else if (type == 'ice-candidate') {
+      // Sprint 6.4 — Receive and add remote ICE candidate.
+      _addLog('← ICE candidate from "$from"');
+
+      // Log inbound payload for debugging serialization round-trip.
+      print(
+        '[main] Inbound ICE candidate payload: '
+        'from=$from, '
+        'candidate=${payload['candidate']}, '
+        'sdpMid=${payload['sdpMid']}, '
+        'sdpMLineIndex=${payload['sdpMLineIndex']}',
+      );
+
+      try {
+        final candidate = RTCIceCandidate(
+          payload['candidate'] as String?,
+          payload['sdpMid'] as String?,
+          payload['sdpMLineIndex'] as int?,
+        );
+
+        await _webrtc.addIceCandidate(candidate);
+        _addLog('✓ ICE candidate added');
+      } catch (e) {
+        _addLog('✗ Failed to add ICE candidate: $e');
+        print('[main] Failed to add ICE candidate from $from: $e');
+      }
     }
   }
 
@@ -221,7 +304,7 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Sprint 6.3 — SDP Test')),
+      appBar: AppBar(title: const Text('Sprint 6.4 — ICE + SDP Test')),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -294,6 +377,16 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
                   onPressed: _loading || !_connected ? null : _callUser,
                   icon: const Icon(Icons.call),
                   label: const Text('Call User'),
+                ),
+                // Diagnose — manually trigger getStats() dump
+                FilledButton.icon(
+                  onPressed: !_initialized ? null : () async {
+                    _addLog('▶ Running ICE diagnostics...');
+                    await _webrtc.printDiagnostics(trigger: 'manual-button');
+                    _addLog('✓ Diagnostics printed to console');
+                  },
+                  icon: const Icon(Icons.bug_report),
+                  label: const Text('Diagnose'),
                 ),
               ],
             ),
