@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'core/app_config.dart';
+import 'core/call_state.dart';
 import 'services/signaling/signaling_service.dart';
 import 'services/webrtc/webrtc_service.dart';
 
@@ -54,6 +55,10 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   bool _connected = false;
   String _status = 'Tap Initialize to start.';
   final List<String> _log = [];
+
+  // Sprint 7.1 — Call invitation state
+  CallState _callState = CallState.idle;
+  String? _remoteCallerId;
 
   // User IDs for testing
   final _userIdController = TextEditingController(text: 'user1');
@@ -177,6 +182,120 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   }
 
   // ---------------------------------------------------------------------------
+  // Sprint 7.1 — Call invitation helpers
+  // ---------------------------------------------------------------------------
+
+  /// Reset all call-invitation state back to [CallState.idle].
+  ///
+  /// Centralised cleanup avoids duplicated reset logic across accept, reject,
+  /// cancel, and error paths.
+  void _resetCallState() {
+    setState(() {
+      _callState = CallState.idle;
+      _remoteCallerId = null;
+      _status = 'Connected. Ready to call.';
+    });
+  }
+
+  /// Caller: send a `call` invitation to the target user.
+  Future<void> _sendCallInvitation() async {
+    final target = _targetIdController.text;
+    print('[main] Sending CALL invitation to "$target"');
+    _addLog('▶ Sending call invitation to "$target"…');
+
+    try {
+      await _signaling.send(
+        recipientId: target,
+        type: 'call',
+        payload: <String, dynamic>{},
+      );
+      print('[main] Sent CALL to "$target"');
+      _addLog('✓ Call invitation sent to "$target"');
+
+      setState(() {
+        _callState = CallState.outgoing;
+        _status = 'Calling "$target"…';
+      });
+    } catch (e) {
+      _addLog('✗ Failed to send call invitation: $e');
+      print('[main] Failed to send CALL: $e');
+    }
+  }
+
+  /// Receiver: accept an incoming call invitation.
+  Future<void> _acceptCall() async {
+    final caller = _remoteCallerId;
+    if (caller == null) return;
+
+    print('[main] Sending ACCEPT to "$caller"');
+    _addLog('▶ Accepting call from "$caller"…');
+
+    try {
+      await _signaling.send(
+        recipientId: caller,
+        type: 'accept',
+        payload: <String, dynamic>{},
+      );
+      print('[main] Sent ACCEPT to "$caller"');
+      _addLog('✓ Call accepted — sent to "$caller"');
+
+      setState(() {
+        _callState = CallState.inCall;
+        _status = 'Call accepted. Waiting for offer…';
+      });
+    } catch (e) {
+      _addLog('✗ Failed to send accept: $e');
+      print('[main] Failed to send ACCEPT: $e');
+    }
+  }
+
+  /// Receiver: reject an incoming call invitation.
+  Future<void> _rejectCall() async {
+    final caller = _remoteCallerId;
+    if (caller == null) return;
+
+    print('[main] Sending REJECT to "$caller"');
+    _addLog('▶ Rejecting call from "$caller"…');
+
+    try {
+      await _signaling.send(
+        recipientId: caller,
+        type: 'reject',
+        payload: <String, dynamic>{},
+      );
+      print('[main] Sent REJECT to "$caller"');
+      _addLog('✓ Call rejected — sent to "$caller"');
+    } catch (e) {
+      _addLog('✗ Failed to send reject: $e');
+      print('[main] Failed to send REJECT: $e');
+    }
+
+    _resetCallState();
+  }
+
+  /// Caller: cancel an outgoing call before the receiver answers.
+  Future<void> _cancelCall() async {
+    final target = _targetIdController.text;
+    print('[main] Sending CANCEL to "$target"');
+    _addLog('▶ Cancelling call to "$target"…');
+
+    try {
+      await _signaling.send(
+        recipientId: target,
+        type: 'cancel',
+        payload: <String, dynamic>{},
+      );
+      print('[main] Sent CANCEL to "$target"');
+      _addLog('✓ Call cancelled — sent to "$target"');
+    } catch (e) {
+      _addLog('✗ Failed to send cancel: $e');
+      print('[main] Failed to send CANCEL: $e');
+    }
+
+    _resetCallState();
+  }
+
+  // ---------------------------------------------------------------------------
   // Step 3 — Caller: create offer and send
   // ---------------------------------------------------------------------------
   Future<void> _callUser() async {
@@ -280,6 +399,43 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
         print('[main] Failed to add ICE candidate from $from: $e');
       }
     }
+
+    // -----------------------------------------------------------------------
+    // Sprint 7.1 — Call invitation messages
+    // -----------------------------------------------------------------------
+    else if (type == 'call') {
+      print('[main] Received CALL from "$from"');
+      _addLog('← Call invitation from "$from"');
+
+      setState(() {
+        _callState = CallState.incoming;
+        _remoteCallerId = from;
+        _status = 'Incoming call from "$from"…';
+      });
+    } else if (type == 'accept') {
+      print('[main] Received ACCEPT from "$from"');
+      _addLog('← Call accepted by "$from"');
+
+      setState(() {
+        _callState = CallState.inCall;
+        _status = 'Call accepted! Starting WebRTC…';
+      });
+
+      // The caller now initiates the existing offer/answer flow.
+      await _callUser();
+    } else if (type == 'reject') {
+      print('[main] Received REJECT from "$from"');
+      _addLog('← Call rejected by "$from"');
+
+      _resetCallState();
+      _addLog('ℹ Call rejected. Returned to idle.');
+    } else if (type == 'cancel') {
+      print('[main] Received CANCEL from "$from"');
+      _addLog('← Call cancelled by "$from"');
+
+      _resetCallState();
+      _addLog('ℹ Call cancelled by caller. Returned to idle.');
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -304,7 +460,7 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Sprint 6.4 — ICE + SDP Test')),
+      appBar: AppBar(title: const Text('Sprint 7.1 — Call Invitation')),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -372,11 +528,14 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
                   icon: Icon(_connected ? Icons.check : Icons.wifi),
                   label: const Text('Connect'),
                 ),
-                // Call
+                // Call — Sprint 7.1: sends invitation instead of raw offer
                 FilledButton.icon(
-                  onPressed: _loading || !_connected ? null : _callUser,
+                  onPressed: _loading || !_connected ||
+                      _callState != CallState.idle
+                      ? null
+                      : _sendCallInvitation,
                   icon: const Icon(Icons.call),
-                  label: const Text('Call User'),
+                  label: const Text('Call'),
                 ),
                 // Diagnose — manually trigger getStats() dump
                 FilledButton.icon(
@@ -390,6 +549,78 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
                 ),
               ],
             ),
+
+            // --- Sprint 7.1: Outgoing call banner ---
+            if (_callState == CallState.outgoing)
+              Container(
+                margin: const EdgeInsets.only(top: 12),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: Colors.indigo.shade900,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                      color: Colors.indigoAccent.withValues(alpha: 0.5)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.call_made, color: Colors.indigoAccent),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Calling "${_targetIdController.text}"…',
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 14),
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: _cancelCall,
+                      icon: const Icon(Icons.call_end, color: Colors.redAccent),
+                      label: const Text('Cancel'),
+                    ),
+                  ],
+                ),
+              ),
+
+            // --- Sprint 7.1: Incoming call banner ---
+            if (_callState == CallState.incoming)
+              Container(
+                margin: const EdgeInsets.only(top: 12),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: Colors.green.shade900,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                      color: Colors.greenAccent.withValues(alpha: 0.5)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.call_received,
+                        color: Colors.greenAccent),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Incoming call from "${_remoteCallerId ?? '?'}"',
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 14),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonalIcon(
+                      onPressed: _rejectCall,
+                      icon: const Icon(Icons.call_end, color: Colors.redAccent),
+                      label: const Text('Reject'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                      onPressed: _acceptCall,
+                      icon: const Icon(Icons.call, color: Colors.white),
+                      label: const Text('Accept'),
+                    ),
+                  ],
+                ),
+              ),
             const SizedBox(height: 16),
 
             // --- Log output ---
