@@ -11,5 +11,9 @@ class SignalingMessage(BaseModel):
         "ice-candidate",
         "call-start",
         "call-end",
+        "call",
+        "accept",
+        "reject",
+        "cancel",
     ]
     payload: dict
