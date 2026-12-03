@@ -41,6 +41,8 @@ run.py            development server
 | PATCH | `/messages/{id}/read` | yes | Mark read (recipient only) |
 | GET | `/calls/ice-servers` | yes | STUN/TURN servers for `RTCPeerConnection` (fetch before each call) |
 | GET | `/calls/history` | yes | My calls, newest first (`limit`, `before` for paging) |
+| POST | `/devices/` | yes | Save this phone's Firebase push token (`{"token", "platform"}`) |
+| DELETE | `/devices/` | yes | Stop pushes to this phone |
 | WS | `/ws` | yes | Signaling relay |
 | WS | `/ws/{user_id}` | **no** | Dev only, exists when `ALLOW_INSECURE_DEV_WS=true` |
 
@@ -104,6 +106,22 @@ The server sends these notices itself. They use the types the app already handle
 | Other side's connection drops mid-call | `hangup`, reason `disconnected` | `hangup`, reason `disconnected` |
 
 Call statuses in history: `ringing`, `active`, `ended`, `rejected`, `cancelled`, `missed`, `busy`, `unavailable`, `failed`. Incoming calls you never answered have `missed: true`. Live calls are kept in memory, so on restart the server marks calls still ringing or active as `failed`.
+
+## Push notifications (Firebase)
+
+Set `FIREBASE_CREDENTIALS_FILE` to the Firebase service-account JSON (kept outside the repo). Without it, push is off and offline callees are reported as `unavailable`.
+
+The app registers its token with `POST /devices/` after login and whenever Firebase gives it a new one. It sends `device_token` with `/auth/logout` so the phone stops getting pushes. Tokens Firebase reports as dead are deleted automatically.
+
+Pushes the server sends (all values are strings):
+
+| `data.type` | When | Other fields | App should |
+|---|---|---|---|
+| `incoming_call` | Call to a user with no open connection | `call_id`, `caller_id`, `caller_name`, `is_video` | Show the full-screen incoming-call UI and connect to `/ws`; the server then delivers the waiting `call` message |
+| `call_ended` | That call was cancelled or not answered before the app connected | `call_id`, `caller_id`, `outcome` (`cancelled` / `missed`) | Stop ringing; show a missed-call notification |
+| `new_message` | Message to a user with no open connection | `conversation_id`, `message_id`, `sender_id` | Shows as a notification ("New message from ..."); the text is never sent through Google |
+
+Call pushes are high priority with a time-to-live of `CALL_RING_TIMEOUT_SECONDS`. If no phone accepts the push, the caller gets `reject` with reason `unavailable` straight away.
 
 ## TURN (call relay)
 

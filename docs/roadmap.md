@@ -4,7 +4,7 @@ PingMe is an app-to-app calling and messaging app. The core use case: a person w
 
 **Budget rule for V1: zero spend.** Everything in V1 runs on free tiers or on our own server. Anything that needs paid storage or paid accounts moves to V2.
 
-_Last updated: 3 Dec 2026 (Phase 2 server side)_
+_Last updated: 3 Dec 2026 (Phase 3 server side)_
 
 ---
 
@@ -105,13 +105,21 @@ Infrastructure:
 
 Goal: his phone rings even when the app is closed and the screen is locked.
 
-- [ ] Firebase Cloud Messaging (free) for Android
-- [ ] `device_tokens` table: user, platform, token, last seen
-- [ ] Backend sends a high-priority FCM data push when the callee is not connected to the WebSocket
+Server side (done):
+- [x] Firebase project `pingme-19e19` (free Spark plan); app ID `io.github.optimusstatic0007.pingme`
+- [x] `device_tokens` table + `POST/DELETE /devices/`; tokens move when another account logs in on the same phone; logout removes the phone's token
+- [x] High-priority FCM push `incoming_call` when the callee has no open connection; the waiting call is handed over when their app connects
+- [x] `call_ended` push (cancelled / missed) so the phone stops ringing
+- [x] `new_message` push for offline users, without the message text
+- [x] Dead tokens deleted automatically; caller told `unavailable` at once if no phone accepts the push
+- [x] Verified against the real Firebase project
+
+App side (next):
+- [ ] `firebase_core` + `firebase_messaging`; register the token with `/devices/`
 - [ ] `flutter_callkit_incoming` for a full-screen native incoming-call screen on a locked phone
-- [ ] Push for new messages when the user is offline
+- [ ] Handle `call_ended` (stop ringing, missed-call notification)
 - [ ] Handle Android battery optimisation (prompt the user to exempt PingMe)
-- [ ] Missed-call notification if the push arrives after the caller hung up
+- [ ] Needs login in the app first (pushes go to real accounts, not the test IDs `user1`/`user2`)
 
 iOS is **V2**: it needs Apple PushKit/CallKit and an Apple Developer account ($99/year).
 

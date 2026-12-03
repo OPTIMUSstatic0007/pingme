@@ -33,6 +33,10 @@ services:
         condition: service_healthy
     ports:
       - "8000:8000"
+    # Push notifications: mount the Firebase key read-only and set
+    # FIREBASE_CREDENTIALS_FILE=/secrets/firebase-service-account.json in backend/.env
+    # volumes:
+    #   - ../PingMe-secrets/firebase-service-account.json:/secrets/firebase-service-account.json:ro
 
 volumes:
   pgdata:
