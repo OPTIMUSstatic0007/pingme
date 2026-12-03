@@ -11,6 +11,9 @@ from app.core.config import settings
 engine = create_async_engine(
     settings.DATABASE_URL,
     echo=False,
+    pool_pre_ping=True,
+    # Fail fast instead of hanging when Postgres is down or unreachable.
+    connect_args={"connect_timeout": 10},
 )
 
 AsyncSessionLocal = async_sessionmaker(
