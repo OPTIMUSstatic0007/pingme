@@ -32,9 +32,22 @@ class User(Base):
         index=True,
     )
 
-    password_hash: Mapped[str] = mapped_column(
+    # Empty for accounts that only sign in with Google.
+    password_hash: Mapped[str | None] = mapped_column(
         String(255),
-        nullable=False,
+        nullable=True,
+    )
+
+    # Google account ID ("sub" claim), set when the user signs in with Google.
+    google_sub: Mapped[str | None] = mapped_column(
+        String(255),
+        unique=True,
+        nullable=True,
+    )
+
+    display_name: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
     )
 
     is_active: Mapped[bool] = mapped_column(

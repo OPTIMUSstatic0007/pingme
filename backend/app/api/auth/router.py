@@ -7,6 +7,7 @@ from app.database.session import get_db
 from app.repositories.refresh_token_repository import RefreshTokenRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth import (
+    GoogleLoginRequest,
     LoginRequest,
     LogoutRequest,
     RefreshTokenRequest,
@@ -76,6 +77,27 @@ async def login(
 
     login_lockout.clear(lockout_key)
     return tokens
+
+
+@router.post(
+    "/google",
+    response_model=TokenResponse,
+    dependencies=[Depends(limit_by_ip("google_login", limit=20, window_seconds=60))],
+)
+async def google_login(
+    request: GoogleLoginRequest,
+    service: AuthService = Depends(get_auth_service),
+):
+    """Sign in or sign up with the ID token from Google sign-in on the phone."""
+    if not settings.GOOGLE_CLIENT_IDS:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google sign-in is not configured",
+        )
+    try:
+        return await service.google_login(request.id_token)
+    except AuthError as e:
+        raise _unauthorized(e)
 
 
 @router.post(

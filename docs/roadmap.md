@@ -137,7 +137,8 @@ iOS is **V2**: it needs Apple PushKit/CallKit and an Apple Developer account ($9
 
 ## Phase 5: App UI
 
-- [ ] Login / register (email + username, no phone number or SMS needed)
+- [x] Server: Google sign-in (`POST /auth/google`), accounts linked by verified email, `PATCH /users/me` for username
+- [ ] App: "Continue with Google" screen (email + password kept as a server fallback; no phone number or SMS needed)
 - [ ] **Add contact by QR code** (scan the other person's QR) and by username search
 - [ ] Chat list, chat screen, contact list
 - [ ] Call screens: outgoing, incoming, in-call

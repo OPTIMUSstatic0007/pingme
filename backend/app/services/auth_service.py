@@ -1,3 +1,5 @@
+import re
+import secrets
 from datetime import timedelta
 from uuid import UUID, uuid4
 
@@ -18,6 +20,7 @@ from app.models.user import User
 from app.repositories.refresh_token_repository import RefreshTokenRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
+from app.services.google_auth import GoogleTokenError, verify_google_id_token
 
 
 class AuthError(Exception):
@@ -54,7 +57,8 @@ class AuthService:
     async def login(self, request: LoginRequest) -> TokenResponse:
         user = await self.user_repository.get_by_email(request.email)
 
-        if user is None:
+        if user is None or user.password_hash is None:
+            # Unknown email, or a Google-only account without a password.
             burn_password_check(request.password)
             raise AuthError("Invalid email or password")
 
@@ -67,6 +71,58 @@ class AuthService:
         tokens = self._issue_tokens(user.id, family_id=uuid4())
         await self.refresh_repository.commit()
         return tokens
+
+    async def google_login(self, id_token: str) -> TokenResponse:
+        """Sign in (or sign up) with a Google ID token from the app."""
+        try:
+            claims = await verify_google_id_token(id_token)
+        except GoogleTokenError as e:
+            raise AuthError(str(e))
+
+        google_sub = claims["sub"]
+        email = claims["email"].lower()
+        is_new = False
+
+        user = await self.user_repository.get_by_google_sub(google_sub)
+        if user is None:
+            user = await self.user_repository.get_by_email(email)
+            if user is not None:
+                # Same verified email as an existing account: link Google to it.
+                user.google_sub = google_sub
+                if not user.display_name and claims.get("name"):
+                    user.display_name = claims["name"][:100]
+                user.is_verified = True
+                await self.user_repository.save(user)
+            else:
+                user = await self.user_repository.create(
+                    User(
+                        email=email,
+                        username=await self._free_username(email),
+                        google_sub=google_sub,
+                        display_name=(claims.get("name") or "")[:100] or None,
+                        password_hash=None,
+                        is_verified=True,
+                    )
+                )
+                is_new = True
+
+        if not user.is_active:
+            raise AuthError("Account is disabled")
+
+        tokens = self._issue_tokens(user.id, family_id=uuid4())
+        await self.refresh_repository.commit()
+        tokens.is_new_user = is_new
+        return tokens
+
+    async def _free_username(self, email: str) -> str:
+        """A valid, unused username based on the email, e.g. "aditya.k" or "aditya.k_4821"."""
+        base = re.sub(r"[^A-Za-z0-9_.]", "", email.split("@")[0])[:40] or "user"
+        if len(base) < 3:
+            base = f"{base}user"
+        candidate = base
+        while await self.user_repository.get_by_username(candidate) is not None:
+            candidate = f"{base}_{secrets.randbelow(10000):04d}"
+        return candidate
 
     async def refresh(self, raw_refresh_token: str) -> TokenResponse:
         """Swap a refresh token for a new pair. Each refresh token works once."""

@@ -30,9 +30,11 @@ run.py            development server
 | GET | `/health` | no | API + database check |
 | POST | `/auth/register` | no | Create account |
 | POST | `/auth/login` | no | Get access + refresh tokens |
+| POST | `/auth/google` | Google ID token | Sign in or sign up with Google (`{"id_token"}`); `is_new_user` is true the first time |
 | POST | `/auth/refresh` | refresh token | Swap a refresh token for a new pair (each works once) |
 | POST | `/auth/logout` | refresh token | End that session |
 | GET | `/users/me` | yes | Current user |
+| PATCH | `/users/me` | yes | Change `username` (409 if taken) or `display_name` |
 | POST | `/conversations/` | yes | Start (or reuse) a 1-to-1 conversation |
 | GET | `/conversations/` | yes | List my conversations |
 | GET | `/conversations/{id}` | yes | One conversation (participants only) |
@@ -47,6 +49,16 @@ run.py            development server
 | WS | `/ws/{user_id}` | **no** | Dev only, exists when `ALLOW_INSECURE_DEV_WS=true` |
 
 Auth is a bearer token from `/auth/login`. Access tokens last `ACCESS_TOKEN_EXPIRE_MINUTES` (15). When one expires, call `/auth/refresh` with the refresh token and store the new pair. Reusing an old refresh token logs that session out everywhere.
+
+## Google sign-in
+
+The app's "Continue with Google" button gets an ID token from Google (with the Web client ID as `serverClientId`) and sends it to `POST /auth/google`. The server checks Google's signature, that the token was issued for one of `GOOGLE_CLIENT_IDS`, and that the email is verified. It then:
+
+- signs in the account linked to that Google ID, or
+- links Google to an existing account with the same email, or
+- creates an account (username from the email, e.g. `aditya.k`, changeable with `PATCH /users/me`).
+
+The response holds normal PingMe tokens, so refresh, logout and `/ws` work the same as with a password. Google-only accounts have no password, so `/auth/login` refuses them.
 
 ## Security limits
 
