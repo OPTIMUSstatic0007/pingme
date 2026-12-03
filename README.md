@@ -1,0 +1,86 @@
+# PingMe
+
+App-to-app calling and messaging. Built so a phone with **no SIM card, only Wi-Fi**, can call and message you, and you can reach it back.
+
+- **Backend:** FastAPI, async SQLAlchemy, PostgreSQL, Alembic, JWT auth (argon2 passwords)
+- **Mobile:** Flutter with `flutter_webrtc` for peer-to-peer voice calls
+- **Signaling:** WebSocket relay for call setup (offer, answer, ICE candidates, call invites)
+
+> Work in progress. See [docs/roadmap.md](docs/roadmap.md) for status and plans.
+
+## Repository layout
+
+```
+backend/   FastAPI app, Alembic migrations, tests, Dockerfile
+mobile/    Flutter app
+docs/      Roadmap and project docs
+```
+
+## Quick start: backend
+
+You need Python 3.11+ and PostgreSQL, or just Docker.
+
+### Option A: Docker (easiest)
+
+```bash
+cp backend/.env.example backend/.env      # set SECRET_KEY and POSTGRES_PASSWORD
+docker compose --env-file backend/.env up --build
+```
+
+API on http://localhost:8000, interactive docs at http://localhost:8000/docs. Migrations run automatically.
+
+### Option B: local Python + Postgres
+
+```bash
+cd backend
+python -m venv .venv
+.venv\Scripts\activate          # Windows  (macOS/Linux: source .venv/bin/activate)
+pip install -r requirements-dev.txt
+cp .env.example .env            # point DATABASE_URL at your Postgres, set SECRET_KEY
+alembic upgrade head
+python run.py
+```
+
+`run.py` listens on `0.0.0.0:8000` so phones on the same Wi-Fi can reach it.
+
+**Windows note:** async psycopg does not work with the default Windows event loop. `run.py` handles this. If you start uvicorn yourself, add `--loop asyncio:SelectorEventLoop`.
+
+## Quick start: mobile
+
+```bash
+cd mobile
+flutter pub get
+flutter run
+```
+
+Set your PC's LAN IP in `mobile/lib/core/app_config.dart` (`signalingHost`) so the phone can reach the backend.
+
+## Tests
+
+```bash
+cd backend
+ruff check .
+pytest                     # smoke tests, no database needed
+```
+
+API tests need an empty, disposable database:
+
+```bash
+TEST_DATABASE_URL=postgresql+psycopg://user:pass@localhost:5432/pingme_test pytest
+```
+
+Never point `TEST_DATABASE_URL` at your real database.
+
+Mobile: `cd mobile && flutter analyze && flutter test`
+
+CI runs all of this on every push and pull request (`.github/workflows/ci.yml`).
+
+## Branches
+
+- `main`: stable
+- `develop`: integration branch, feature branches merge here first
+- `feature/*`, `fix/*`, `chore/*`: one change per branch, merged by pull request
+
+## License
+
+See [LICENSE](LICENSE).
