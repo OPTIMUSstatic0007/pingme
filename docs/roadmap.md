@@ -4,7 +4,7 @@ PingMe is an app-to-app calling and messaging app. The core use case: a person w
 
 **Budget rule for V1: zero spend.** Everything in V1 runs on free tiers or on our own server. Anything that needs paid storage or paid accounts moves to V2.
 
-_Last updated: 3 Dec 2026 (Phase 3 server side)_
+_Last updated: 3 Dec 2026 (Phase 4 server side)_
 
 ---
 
@@ -125,15 +125,22 @@ iOS is **V2**: it needs Apple PushKit/CallKit and an Apple Developer account ($9
 
 ## Phase 4: Real-time chat
 
-- [ ] Chat events over the same WebSocket (`chat.message`, `chat.delivered`, `chat.read`, `chat.typing`)
-- [ ] Server saves first, then delivers; offline users get messages on reconnect
-- [ ] Client-generated message IDs so retries never create duplicates
-- [ ] Ticks: sent, delivered, read
-- [ ] Typing indicator, online / last seen (with a privacy toggle)
-- [ ] Message pagination (cursor based) + index on `(conversation_id, created_at)`
+Server side (done):
+- [x] Chat events over the same WebSocket (`chat.send`, `chat.message`, `chat.delivered`, `chat.read`, `chat.typing`)
+- [x] Server saves first, then delivers; offline users get messages on reconnect (plus a push)
+- [x] Client-generated message IDs so retries never create duplicates (DB unique constraint)
+- [x] Ticks: sent, delivered, read (`delivered_at`, `read_at`)
+- [x] Typing indicator
+- [x] Message pagination (cursor `before=<message id>`) + index on `(conversation_id, created_at)`
+- [x] Chat list with the other person, last message and unread count, newest activity first
+
+App side (with the chat screens, Phase 5):
 - [ ] Offline queue on the phone (messages typed without Wi-Fi send when it returns)
 - [ ] Auto reconnect with backoff; "Waiting for Wi-Fi" banner
 - [ ] Local message cache on the phone (SQLite / `drift`) so chats open instantly offline
+
+Later:
+- [ ] Online / last seen (with a privacy toggle)
 
 ## Phase 5: App UI
 

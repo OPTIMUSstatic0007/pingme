@@ -16,6 +16,7 @@ Dev-only route: /ws/{user_id}
 import asyncio
 import json
 import logging
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
@@ -25,7 +26,9 @@ from app.core.dependencies import user_from_access_token
 from app.core.rate_limit import limiter
 from app.database.session import AsyncSessionLocal
 from app.schemas.signaling import SignalingMessage
+from app.services.chat_service import deliver_pending
 from app.websocket.call_tracker import CallTracker
+from app.websocket.chat_handler import handle_chat
 from app.websocket.connection_manager import manager
 from app.websocket.events import (
     AUTH_TIMEOUT_SECONDS,
@@ -45,15 +48,7 @@ router = APIRouter(
 
 
 async def send_to_user(user_id: str, message: dict) -> bool:
-    websocket = manager.active_connections.get(user_id)
-    if websocket is None:
-        return False
-    try:
-        await websocket.send_json(message)
-        return True
-    except Exception:
-        logger.exception(f"failed to send {message.get('type')} to {user_id!r}")
-        return False
+    return await manager.send_json(user_id, message)
 
 
 _background_tasks: set[asyncio.Task] = set()
@@ -130,6 +125,10 @@ async def secure_websocket_endpoint(websocket: WebSocket):
         {"from": "server", "type": "connected", "payload": {"user_id": user_id}}
     )
     await call_tracker.on_connect(user_id)
+    try:
+        await deliver_pending(UUID(user_id))
+    except Exception:
+        logger.exception(f"could not deliver pending messages to {user_id!r}")
     await _relay_loop(websocket, user_id)
 
 
@@ -196,8 +195,18 @@ async def _relay_loop(websocket: WebSocket, user_id: str) -> None:
 
 async def _relay(sender_id: str, text_data: str) -> None:
     try:
-        message = SignalingMessage(**json.loads(text_data))
-    except (json.JSONDecodeError, TypeError, ValidationError) as e:
+        data = json.loads(text_data)
+    except json.JSONDecodeError:
+        logger.warning(f"ignored invalid JSON from {sender_id!r}")
+        return
+
+    if isinstance(data, dict) and str(data.get("type", "")).startswith("chat."):
+        await handle_chat(sender_id, data)
+        return
+
+    try:
+        message = SignalingMessage(**data)
+    except (TypeError, ValidationError) as e:
         logger.warning(f"ignored invalid message from {sender_id!r}: {type(e).__name__}")
         return
 
