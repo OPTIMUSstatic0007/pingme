@@ -27,9 +27,11 @@ from app.core.time import utcnow
 from app.database.session import AsyncSessionLocal
 from app.models.conversation import Conversation
 from app.models.message import Message
+from app.models.user import User
 from app.schemas.message import MAX_MESSAGE_LENGTH, MessageResponse
 from app.services.push_service import get_push_sender
 from app.websocket.connection_manager import manager
+from app.services.privacy import blocked_either_way, has_blocked, receipts_between
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +89,13 @@ async def send_message(
         conversation = await _conversation_for(db, conversation_id, sender)
         recipient = _other(conversation, sender)
 
+        if await has_blocked(db, sender, recipient):
+            raise ChatError("You blocked this person. Unblock them to send messages.", status=403)
+        if await has_blocked(db, recipient, sender):
+            raise ChatError("Message not delivered", status=403)
+        recipient_user = await db.get(User, recipient)
+        wants_push = recipient_user is not None and recipient_user.notify_messages
+
         if client_id is not None:
             existing = await db.scalar(
                 select(Message).where(Message.sender_id == sender, Message.client_id == client_id)
@@ -117,7 +126,7 @@ async def send_message(
 
     payload = message_json(message)
     event = {"from": str(sender), "type": "chat.message", "payload": {"message": payload}}
-    if not await manager.send_json(str(recipient), event):
+    if not await manager.send_json(str(recipient), event) and wants_push:
         await _push_new_message(recipient, sender, sender_name, message)
     return message
 
@@ -208,20 +217,23 @@ async def mark_read(user: UUID, conversation_id: UUID, up_to_message_id: UUID) -
         ).all()
         await db.commit()
         other = _other(conversation, user)
+        # Receipts off on either side: the sender is not told.
+        tell_sender = await receipts_between(db, user, other)
 
     if updated:
-        await manager.send_json(
-            str(other),
-            {
-                "from": "server",
-                "type": "chat.read",
-                "payload": {
-                    "conversation_id": str(conversation_id),
-                    "up_to_message_id": str(up_to_message_id),
-                    "read_at": now.isoformat(),
+        if tell_sender:
+            await manager.send_json(
+                str(other),
+                {
+                    "from": "server",
+                    "type": "chat.read",
+                    "payload": {
+                        "conversation_id": str(conversation_id),
+                        "up_to_message_id": str(up_to_message_id),
+                        "read_at": now.isoformat(),
+                    },
                 },
-            },
-        )
+            )
         return now
     return None
 
@@ -229,6 +241,8 @@ async def mark_read(user: UUID, conversation_id: UUID, up_to_message_id: UUID) -
 async def relay_typing(user: UUID, conversation_id: UUID, typing: bool) -> None:
     async with AsyncSessionLocal() as db:
         conversation = await _conversation_for(db, conversation_id, user)
+        if await blocked_either_way(db, user, _other(conversation, user)):
+            return
     await manager.send_json(
         str(_other(conversation, user)),
         {

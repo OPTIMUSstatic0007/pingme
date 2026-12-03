@@ -7,6 +7,7 @@ import 'package:pingme/screens/call_screen.dart';
 import 'package:pingme/screens/chat_screen.dart';
 import 'package:pingme/screens/login_screen.dart';
 import 'package:pingme/services/auth/auth_service.dart';
+import 'package:pingme/services/blocks.dart';
 import 'package:pingme/services/call/call_controller.dart';
 import 'package:pingme/services/chat/chat_api.dart';
 import 'package:pingme/services/chat/chat_cache.dart';
@@ -133,6 +134,31 @@ void main() {
     expect(find.text('on my way'), findsOneWidget);
     expect(find.byIcon(Icons.schedule), findsOneWidget); // waiting-to-send clock
     expect(find.textContaining('1 message(s) will send'), findsOneWidget);
+  });
+
+  testWidgets('chat with someone you blocked: no message box, an Unblock bar', (tester) async {
+    final auth = FakeAuth(signedInAs: me);
+    final store = ChatStore(api: FakeChatApi(), myId: me.id, sendFrame: (_) => false);
+    await store.loadConversations();
+    BlockList.instance.debugSet([PingMeUser(id: 'bob-id', username: 'bob', displayName: 'Bob')]);
+    addTearDown(() => BlockList.instance.debugSet([]));
+
+    await tester.pumpWidget(MaterialApp(
+      home: ChatScreen(
+        conversationId: 'c1',
+        store: store,
+        realtime: OfflineRealtime(auth),
+        calls: CallController(
+          send: (_, __, ___) async {},
+          createMedia: () => throw UnimplementedError(),
+          iceConfiguration: () async => null,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('You blocked Bob'), findsOneWidget);
+    expect(find.text('Unblock'), findsOneWidget);
+    expect(find.byTooltip('Send'), findsNothing);
   });
 
   testWidgets('call screen: centred, incoming shows the caller with Accept/Decline', (tester) async {

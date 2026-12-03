@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from app.models.conversation import Conversation
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.user_repository import UserRepository
+from app.services.privacy import has_blocked
 
 
 def ordered_pair(user_a: UUID, user_b: UUID) -> tuple[UUID, UUID]:
@@ -33,6 +34,9 @@ class ConversationService:
         if self.user_repository is not None:
             other = await self.user_repository.get_by_id(user2_id)
             if other is None or not other.is_active:
+                raise LookupError("User not found")
+            # Blocked by them: as if they did not exist.
+            if await has_blocked(self.user_repository.db, user2_id, user1_id):
                 raise LookupError("User not found")
 
         first, second = ordered_pair(user1_id, user2_id)

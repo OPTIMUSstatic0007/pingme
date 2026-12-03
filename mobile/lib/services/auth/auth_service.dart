@@ -10,7 +10,16 @@ import 'token_storage.dart';
 
 /// The signed-in PingMe account.
 class PingMeUser {
-  PingMeUser({required this.id, required this.username, this.displayName, this.about, this.avatarUrl});
+  PingMeUser({
+    required this.id,
+    required this.username,
+    this.displayName,
+    this.about,
+    this.avatarUrl,
+    this.readReceipts,
+    this.photoVisibility,
+    this.notifyMessages,
+  });
 
   factory PingMeUser.fromJson(Map<String, dynamic> json) => PingMeUser(
         id: json['id'] as String,
@@ -18,6 +27,9 @@ class PingMeUser {
         displayName: json['display_name'] as String?,
         about: json['about'] as String?,
         avatarUrl: json['avatar_url'] as String?,
+        readReceipts: json['read_receipts'] as bool?,
+        photoVisibility: json['photo_visibility'] as String?,
+        notifyMessages: json['notify_messages'] as bool?,
       );
 
   final String id;
@@ -30,6 +42,11 @@ class PingMeUser {
   /// Server path of the profile photo (changes when the photo does), or null.
   final String? avatarUrl;
 
+  /// Your own settings (null for other people).
+  final bool? readReceipts;
+  final String? photoVisibility; // "everyone" or "nobody"
+  final bool? notifyMessages;
+
   /// What to show as the person's name.
   String get name => displayName ?? username;
 
@@ -39,6 +56,9 @@ class PingMeUser {
         'display_name': displayName,
         'about': about,
         'avatar_url': avatarUrl,
+        if (readReceipts != null) 'read_receipts': readReceipts,
+        if (photoVisibility != null) 'photo_visibility': photoVisibility,
+        if (notifyMessages != null) 'notify_messages': notifyMessages,
       };
 }
 
@@ -184,6 +204,35 @@ class AuthService extends ChangeNotifier {
     final me = await _call(() => _authorized((t) => _api.patch('/users/me', body: body, token: t)));
     await _setUser(PingMeUser.fromJson(me as Map<String, dynamic>));
   }
+
+  /// Change privacy and notification settings (only the given ones).
+  Future<void> updateSettings({bool? readReceipts, String? photoVisibility, bool? notifyMessages}) async {
+    final body = {
+      if (readReceipts != null) 'read_receipts': readReceipts,
+      if (photoVisibility != null) 'photo_visibility': photoVisibility,
+      if (notifyMessages != null) 'notify_messages': notifyMessages,
+    };
+    if (body.isEmpty) return;
+    final me = await _call(() => _authorized((t) => _api.patch('/users/me', body: body, token: t)));
+    await _setUser(PingMeUser.fromJson(me as Map<String, dynamic>));
+  }
+
+  /// End every session on every phone (the caller then signs out here).
+  Future<void> signOutEverywhere() =>
+      _call(() => _authorized((t) => _api.post('/auth/logout-all', token: t)));
+
+  /// Delete the account and all its data on the server. Cannot be undone.
+  Future<void> deleteAccount(String confirmUsername) => _call(
+        () => _authorized(
+          (t) => _api.delete('/users/me', token: t, body: {'confirm_username': confirmUsername}),
+        ),
+      );
+
+  /// DELETE with the signed-in user's token (refreshes once on 401).
+  Future<dynamic> authorizedDelete(String path) => _authorized((t) => _api.delete(path, token: t));
+
+  /// PUT with the signed-in user's token (refreshes once on 401).
+  Future<dynamic> authorizedPut(String path) => _authorized((t) => _api.put(path, token: t));
 
   /// Upload a new profile photo (JPEG/PNG bytes).
   Future<void> setAvatar(Uint8List photo) async {

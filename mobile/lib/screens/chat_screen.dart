@@ -12,6 +12,7 @@ import '../ui/widgets.dart';
 import 'widgets/connection_banner.dart';
 import 'widgets/time_label.dart';
 import 'profile_screen.dart';
+import '../services/blocks.dart';
 
 /// One conversation: grouped bubbles with day headers, ticks, typing,
 /// older messages on scroll.
@@ -158,9 +159,10 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _store,
+      listenable: Listenable.merge([_store, BlockList.instance]),
       builder: (context, _) {
         final chat = _store.conversation(widget.conversationId);
+        final blocked = chat != null && BlockList.instance.isBlocked(chat.otherUser.id);
         final messages = _store.messagesFor(widget.conversationId);
         final typing = _store.isTyping(widget.conversationId);
         final theme = Theme.of(context);
@@ -294,12 +296,15 @@ class _ChatScreenState extends State<ChatScreen> {
                         ],
                       ),
               ),
-              _Composer(
-                controller: _input,
-                hasText: _hasText,
-                onChanged: _onTextChanged,
-                onSend: _send,
-              ),
+              if (blocked)
+                _BlockedBar(name: title, onUnblock: () => BlockList.instance.unblock(chat.otherUser.id))
+              else
+                _Composer(
+                  controller: _input,
+                  hasText: _hasText,
+                  onChanged: _onTextChanged,
+                  onSend: _send,
+                ),
             ],
           ),
         );
@@ -581,6 +586,40 @@ class _Composer extends StatelessWidget {
                   ),
                 ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// Shown instead of the message box when you blocked this person.
+class _BlockedBar extends StatelessWidget {
+  const _BlockedBar({required this.name, required this.onUnblock});
+
+  final String name;
+  final VoidCallback onUnblock;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        border: Border(top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.6))),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.md, Space.md),
+          child: Row(
+            children: [
+              Icon(Icons.block_rounded, size: 18, color: scheme.onSurfaceVariant),
+              const SizedBox(width: Space.sm),
+              Expanded(child: Text('You blocked $name', style: TextStyle(color: scheme.onSurfaceVariant))),
+              TextButton(onPressed: onUnblock, child: const Text('Unblock')),
             ],
           ),
         ),

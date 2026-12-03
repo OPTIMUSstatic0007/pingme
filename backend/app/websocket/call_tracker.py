@@ -34,6 +34,7 @@ from app.models.call import Call, CallStatus
 from app.repositories.call_repository import CallRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.signaling import SignalingMessage
+from app.services.privacy import blocked_either_way
 from app.services.push_service import get_push_sender, has_push_tokens
 
 logger = logging.getLogger(__name__)
@@ -127,6 +128,11 @@ class CallTracker:
 
         call = LiveCall(caller=sender, callee=callee, is_video=bool(message.payload.get("video")))
         call.caller_name = await self._username(sender)
+
+        if await self._blocked(sender, callee):
+            # Looks like any unreachable phone: no ring, no push, no hint of the block.
+            await self._notify(sender, callee, "reject", "unavailable")
+            return False
 
         if not self._is_online(callee):
             if await self._can_push(callee):
@@ -266,6 +272,17 @@ class CallTracker:
             logger.exception("could not look up push tokens")
             return False
 
+    async def _blocked(self, a: str, b: str) -> bool:
+        ua, ub = _as_uuid(a), _as_uuid(b)
+        if ua is None or ub is None:
+            return False
+        try:
+            async with AsyncSessionLocal() as db:
+                return await blocked_either_way(db, ua, ub)
+        except Exception:
+            logger.exception("could not check blocks")
+            return False
+
     async def _username(self, user_id: str) -> str:
         """Username for the call screens; the id itself for dev-route test ids."""
         uid = _as_uuid(user_id)
@@ -274,7 +291,9 @@ class CallTracker:
         try:
             async with AsyncSessionLocal() as db:
                 user = await UserRepository(db).get_by_id(uid)
-            return user.username if user is not None else user_id
+            if user is None:
+                return user_id
+            return user.display_name or user.username
         except Exception:
             logger.exception("could not look up caller name")
             return user_id

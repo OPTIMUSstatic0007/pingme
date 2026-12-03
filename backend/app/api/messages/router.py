@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.dependencies import get_current_user
 from app.core.rate_limit import limit_by_user
 from app.database.session import get_db
+from app.models.conversation import Conversation
 from app.models.user import User
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.message_repository import MessageRepository
@@ -14,6 +15,7 @@ from app.schemas.message import MessageCreate, MessageResponse
 from app.services import chat_service
 from app.services.chat_service import ChatError
 from app.services.message_service import MessageService
+from app.services.privacy import receipts_between
 
 router = APIRouter(
     prefix="/messages",
@@ -65,11 +67,12 @@ async def get_messages(
     ),
     current_user: User = Depends(get_current_user),
     service: MessageService = Depends(get_message_service),
+    db: AsyncSession = Depends(get_db),
 ):
     """Newest page of messages, oldest first within the page. For older
     messages, pass the id of the first message you have as `before`."""
     try:
-        return await service.get_messages(
+        messages = await service.get_messages(
             conversation_id=conversation_id,
             user_id=current_user.id,
             limit=limit,
@@ -77,6 +80,23 @@ async def get_messages(
         )
     except (LookupError, PermissionError) as e:
         raise _http_error(e)
+
+    rows = [MessageResponse.model_validate(m) for m in messages]
+    conversation = await db.get(Conversation, conversation_id)
+    if rows and conversation is not None:
+        other = (
+            conversation.participant_2_id
+            if conversation.participant_1_id == current_user.id
+            else conversation.participant_1_id
+        )
+        if not await receipts_between(db, current_user.id, other):
+            rows = [
+                r.model_copy(update={"read_at": None, "is_read": False})
+                if r.sender_id == current_user.id
+                else r
+                for r in rows
+            ]
+    return rows
 
 
 @router.patch("/{message_id}/read", status_code=status.HTTP_204_NO_CONTENT)

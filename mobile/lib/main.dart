@@ -14,6 +14,7 @@ import 'services/call/call_controller.dart';
 import 'services/call/call_media.dart';
 import 'services/chat/chat_api.dart';
 import 'services/chat/chat_cache.dart';
+import 'services/blocks.dart';
 import 'services/chat/chat_store.dart';
 import 'services/push/push_service.dart';
 import 'services/realtime/realtime_service.dart';
@@ -156,6 +157,8 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
   void initState() {
     super.initState();
     AvatarImages.instance.fetch = widget.auth.authorizedBytes;
+    BlockList.instance.attach(widget.auth);
+    if (widget.realtime == null) BlockList.instance.load();
     _realtime.chatHandler = _store.handleEvent;
     _realtime.callHandler = _calls.handleMessage;
     _realtime.onConnected = _store.flushOutbox;
@@ -215,6 +218,7 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     await _store.clearCache(); // no messages left on the phone after sign-out
     await AvatarImages.instance.clear();
     People.instance.clear();
+    BlockList.instance.attach(null);
     await _realtime.stop();
     await widget.auth.signOut(deviceToken: _push?.token);
   }

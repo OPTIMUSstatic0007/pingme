@@ -15,6 +15,7 @@ from app.schemas.conversation import (
     ConversationResponse,
     ConversationSummary,
 )
+from app.schemas.message import MessageResponse
 from app.services.conversation_service import ConversationService
 
 router = APIRouter(
@@ -56,15 +57,22 @@ async def list_conversations(
 ):
     """Chat list: newest activity first, with the other person, last message and unread count."""
     rows = await ConversationRepository(db).summaries_for_user(current_user.id)
-    return [
-        ConversationSummary(
-            **ConversationResponse.model_validate(row["conversation"]).model_dump(),
-            other_user=row["other_user"],
-            last_message=row["last_message"],
-            unread_count=row["unread_count"],
+    summaries = []
+    for row in rows:
+        last = row["last_message"]
+        last = None if last is None else MessageResponse.model_validate(last)
+        receipts = current_user.read_receipts and row["other_user"].read_receipts
+        if last is not None and not receipts and last.sender_id == current_user.id:
+            last = last.model_copy(update={"read_at": None, "is_read": False})
+        summaries.append(
+            ConversationSummary(
+                **ConversationResponse.model_validate(row["conversation"]).model_dump(),
+                other_user=row["other_user"],
+                last_message=last,
+                unread_count=row["unread_count"],
+            )
         )
-        for row in rows
-    ]
+    return summaries
 
 
 @router.get("/{conversation_id}", response_model=ConversationResponse)
