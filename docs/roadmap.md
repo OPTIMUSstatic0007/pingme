@@ -4,7 +4,7 @@ PingMe is an app-to-app calling and messaging app. The core use case: a person w
 
 **Budget rule for V1: zero spend.** Everything in V1 runs on free tiers or on our own server. Anything that needs paid storage or paid accounts moves to V2.
 
-_Last updated: 30 Nov 2026_
+_Last updated: 3 Dec 2026_
 
 ---
 
@@ -24,9 +24,9 @@ _Last updated: 30 Nov 2026_
 | In-call controls, call timer (Sprint 7.3) | In progress, uncommitted |
 | App UI (login, chats, contacts) | Not started (test screens only) |
 | Push notifications / ring when app closed | Not started |
-| Docs, README, docker-compose, tests | Empty / not started |
+| README, docker-compose, CI, tests | Done (Phase 0) |
 
-`main` is behind `develop`. Merge `develop` into `main` after Phase 0.
+`main` is behind `develop`. Merge `develop` into `main` once Phase 0 is merged.
 
 ---
 
@@ -35,17 +35,20 @@ _Last updated: 30 Nov 2026_
 Goal: anyone can clone the repo and run it.
 
 - [ ] Finish and commit Sprint 7.3 (in-call controls, `call_timer.dart`)
-- [ ] Add `PyJWT` to `requirements.txt` (code imports `jwt`, but only `python-jose` is listed). Remove `python-jose` if unused
-- [ ] Re-save both `requirements.txt` files as UTF-8 (they are UTF-16 from PowerShell `pip freeze >`)
-- [ ] Remove Windows-only pins (`win32_setctime`) so Linux/Docker installs work
-- [ ] Rename `_init_.py` files to `__init__.py` (3 files)
-- [ ] Load `.env` by absolute path so the server starts from any folder
-- [ ] Write `README.md`, `backend/README.md`, `.env.example`
-- [ ] Fill `docker-compose.yml`: Postgres + backend (+ coturn later)
-- [ ] Remove committed debug files (`proxy.py`, `ws_test.py` into `scripts/`) and `mobile/android/build/`
-- [ ] Replace `print()` with a real logger (`core/logging.py`)
-- [ ] Fix the broken Flutter `widget_test.dart` (references `MyApp`, which no longer exists)
-- [ ] CI on GitHub Actions (free for public repos): lint + backend tests + `flutter analyze`
+- [x] Add `PyJWT` and `websockets` to `requirements.txt`; drop unused `python-jose`, `loguru`, `redis`, `python-multipart`
+- [x] `requirements.txt` saved as UTF-8 with direct dependencies only; duplicate root file removed
+- [x] Remove Windows-only pins (`win32_setctime`)
+- [x] Rename `_init_.py` files to `__init__.py` and add missing package files
+- [x] Load `.env` by absolute path so the server starts from any folder
+- [x] `run.py` uses the selector event loop (async psycopg fails on the default Windows loop)
+- [x] Write `README.md`, `backend/README.md`, `.env.example`
+- [x] `docker-compose.yml` (Postgres + backend) and `backend/Dockerfile`
+- [x] Debug scripts moved to `backend/scripts/`; `mobile/android/build/` untracked
+- [x] Backend logging (`core/logging.py`) instead of `print()`
+- [ ] Flutter logging instead of `print()` (111 analyzer infos, mostly `avoid_print`)
+- [x] Fix the broken Flutter `widget_test.dart`
+- [x] Backend tests (pytest: smoke + API flow) and ruff lint
+- [x] CI on GitHub Actions: backend lint + tests on Postgres, `flutter analyze` + `flutter test`, Docker build
 - [ ] Merge `develop` into `main`
 
 ## Phase 1: Security baseline
@@ -65,6 +68,7 @@ Goal: no one can pretend to be another user, read others' data, or crash the ser
 - [ ] Rate limiting (`slowapi`): login, register, message send, call invites
 - [ ] Account lockout / slowdown after repeated failed logins
 - [ ] Timezone-aware timestamps everywhere (`DateTime(timezone=True)`)
+- [ ] Fix overlapping SQLAlchemy relationships (User/Conversation/Message), SQLAlchemy warns about them
 - [ ] CORS locked to known origins
 - [ ] Production runs only on HTTPS / WSS (TLS via Let's Encrypt, free)
 - [ ] Secrets only in `.env` on the server, never in git; strong random `SECRET_KEY`
@@ -135,7 +139,7 @@ iOS is **V2**: it needs Apple PushKit/CallKit and an Apple Developer account ($9
 **Server backups**
 - [ ] Nightly `pg_dump` via cron
 - [ ] Encrypt each dump with `age` before it leaves the server
-- [ ] Upload with `rclone` to a free destination: Google Drive (15 GB) and/or Oracle Object Storage (free 20 GB)
+- [ ] Upload with `rclone` to a free destination: Google Drive (15 GB, no card needed)
 - [ ] Keep a second copy on a home machine (3-2-1 rule: 3 copies, 2 places, 1 off-site)
 - [ ] Retention: 7 daily, 4 weekly, 3 monthly
 - [ ] **Monthly restore test** into a throwaway database. An untested backup does not count
@@ -145,27 +149,30 @@ iOS is **V2**: it needs Apple PushKit/CallKit and an Apple Developer account ($9
 - [ ] Encrypted chat backup to the user's **own Google Drive** (app data folder), protected by a user passphrase, like WhatsApp
 - [ ] Restore on a new phone after login + passphrase
 
-## Phase 8: Deployment on our own server (free)
+## Phase 8: Deployment on our own PC (free, no credit card)
+
+Chosen setup: the backend runs on our own PC, and Cloudflare Tunnel gives it a public HTTPS/WSS address. No card needed anywhere.
 
 | Need | Free option |
 |---|---|
-| Server (backend, Postgres, coturn) | **Oracle Cloud Always Free** ARM VM (4 cores, 24 GB RAM). Needs a card for sign-up verification, no charge |
-| Fallback server | Old laptop / PC at home. Note: Indian ISPs often use CGNAT, so incoming ports may not work |
-| Domain | DuckDNS free subdomain |
-| HTTPS / WSS | Let's Encrypt via Caddy or nginx |
-| TURN | coturn on the same VM (open UDP 3478 + relay port range) |
+| Backend + Postgres | Our PC, using `docker compose` (already in the repo) |
+| Public HTTPS / WSS address | **Cloudflare Tunnel** (`cloudflared`), free account, no port forwarding, works behind CGNAT |
+| Stable address | Quick tunnels (`trycloudflare.com`) change on every restart. A named tunnel needs a domain on Cloudflare, so buy a cheap domain when ready |
+| TURN (call relay) | Free tier of **Metered Open Relay** or **ExpressTURN**. Cloudflare Tunnel does not carry UDP, so TURN cannot run through it |
 | Push | Firebase Cloud Messaging |
 | CI | GitHub Actions |
 | Monitoring | Uptime Kuma (self-hosted) + server logs |
 | Backups | rclone to Google Drive |
 
-Cloudflare Tunnel is free and works for the API and WebSocket, but it **does not carry UDP**, so it cannot host TURN. That's why the VM option comes first.
+- [ ] Install `cloudflared` as a Windows service so the tunnel starts with the PC
+- [ ] `docker compose` stack set to restart automatically (`restart: unless-stopped` is already set)
+- [ ] App config points at the tunnel URL (`wss://`) instead of the LAN IP
+- [ ] Short-lived TURN credentials served by the backend, never hardcoded in the app
+- [ ] Windows: stop the PC from sleeping, auto-login or run Docker at boot, Windows Update active hours set
+- [ ] Note the limits: if the PC is off, asleep or loses power, PingMe is down
+- [ ] Alembic migrations run on deploy (already in the Docker image)
 
-- [ ] Docker Compose stack: caddy + backend + postgres + coturn
-- [ ] Firewall: only 80, 443, 3478 and the TURN relay range open; SSH by key only, password login off
-- [ ] `fail2ban` on SSH
-- [ ] Auto security updates on the VM
-- [ ] Alembic migrations run on deploy
+Later options if we outgrow the PC: Azure for Students ($100/year credit with a college email, no card), or Oracle Cloud Always Free if a card becomes available.
 
 ## Phase 9: Creative features
 
@@ -197,6 +204,6 @@ Cloudflare Tunnel is free and works for the API and WebSocket, but it **does not
 4. Phase 3: always reachable (push + incoming-call screen)
 5. Phase 4: real-time chat
 6. Phase 5: app UI
-7. Phase 8: deploy to the free server (can start in parallel after Phase 2)
+7. Phase 8: run on our PC behind Cloudflare Tunnel (can start in parallel after Phase 2)
 8. Phase 6 and 7: E2EE and backups before inviting real users
 9. Phase 9: creative features
