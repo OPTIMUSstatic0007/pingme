@@ -43,6 +43,7 @@ run.py            development server
 | GET | `/messages/{conversation_id}` | yes | Newest page (`limit`, default 50); older pages with `before=<message id>` |
 | PATCH | `/messages/{id}/read` | yes | Mark read up to this message (recipient only); the sender is told live |
 | GET | `/calls/ice-servers` | yes | STUN/TURN servers for `RTCPeerConnection` (fetch before each call) |
+| POST | `/calls/{call_id}/decline` | yes | Decline a ringing call from the lock-screen call UI (no `/ws` needed); the caller gets `reject` with reason `declined` |
 | GET | `/calls/history` | yes | My calls, newest first (`limit`, `before` for paging) |
 | POST | `/devices/` | yes | Save this phone's Firebase push token (`{"token", "platform"}`) |
 | DELETE | `/devices/` | yes | Stop pushes to this phone |
@@ -159,7 +160,7 @@ Pushes the server sends (all values are strings):
 
 | `data.type` | When | Other fields | App should |
 |---|---|---|---|
-| `incoming_call` | Call to a user with no open connection | `call_id`, `caller_id`, `caller_name`, `is_video` | Show the full-screen incoming-call UI and connect to `/ws`; the server then delivers the waiting `call` message |
+| `incoming_call` | Call to a user with no open connection | `call_id`, `caller_id`, `caller_name`, `is_video` | Show the full-screen incoming-call UI and connect to `/ws`; the server then delivers the waiting `call` message. Decline on that screen calls `POST /calls/{call_id}/decline` |
 | `call_ended` | That call was cancelled or not answered before the app connected | `call_id`, `caller_id`, `outcome` (`cancelled` / `missed`) | Stop ringing; show a missed-call notification |
 | `new_message` | Message to a user with no open connection | `conversation_id`, `message_id`, `sender_id` | Shows as a notification ("New message from ..."); the text is never sent through Google |
 
