@@ -1,9 +1,12 @@
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # backend/.env, resolved from this file so the server starts from any folder.
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+PLACEHOLDER_SECRETS = {"replace-with-a-long-random-string", "changeme", "secret"}
 
 
 class Settings(BaseSettings):
@@ -20,10 +23,38 @@ class Settings(BaseSettings):
 
     LOG_LEVEL: str = "INFO"
 
+    # Browser origins allowed to call the API (JSON list). The mobile app does
+    # not need CORS, so this stays empty unless a web client is added.
+    CORS_ORIGINS: list[str] = []
+
+    # Read the client IP from CF-Connecting-IP / X-Forwarded-For. Turn on only
+    # when the API is reachable solely through Cloudflare Tunnel or a proxy,
+    # otherwise clients could fake their IP to dodge rate limits.
+    TRUST_PROXY_HEADERS: bool = False
+
+    RATE_LIMIT_ENABLED: bool = True
+
+    # Development only: keeps the old unauthenticated /ws/{user_id} route so the
+    # call test screen works before the app has a login screen. Never enable
+    # this on a server reachable from the internet.
+    ALLOW_INSECURE_DEV_WS: bool = False
+
+    WS_MAX_MESSAGE_BYTES: int = 64 * 1024
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
         extra="ignore",
     )
+
+    @field_validator("SECRET_KEY")
+    @classmethod
+    def secret_key_is_strong(cls, value: str) -> str:
+        if value.strip().lower() in PLACEHOLDER_SECRETS or len(value) < 32:
+            raise ValueError(
+                "SECRET_KEY must be a random string of at least 32 characters. "
+                'Generate one with: python -c "import secrets; print(secrets.token_urlsafe(64))"'
+            )
+        return value
 
 
 settings = Settings()

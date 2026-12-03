@@ -24,4 +24,5 @@ if __name__ == "__main__":
         reload=os.getenv("RELOAD", "1") == "1",
         reload_dirs=[str(BACKEND_DIR / "app")],
         loop="asyncio:SelectorEventLoop",
+        ws_max_size=64 * 1024,
     )

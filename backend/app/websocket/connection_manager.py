@@ -8,8 +8,9 @@ class ConnectionManager:
         # active_connections = { user_id: websocket }
         self.active_connections: Dict[str, WebSocket] = {}
 
-    async def connect(self, user_id: str, websocket: WebSocket):
-        await websocket.accept()
+    async def connect(self, user_id: str, websocket: WebSocket, *, accept: bool = True):
+        if accept:
+            await websocket.accept()
         self.active_connections[user_id] = websocket
 
     def disconnect(self, user_id: str, websocket: WebSocket) -> bool:
@@ -24,8 +25,5 @@ class ConnectionManager:
             websocket = self.active_connections[user_id]
             await websocket.send_text(message)
 
-    async def broadcast(self, message: str):
-        for connection in self.active_connections.values():
-            await connection.send_text(message)
 
 manager = ConnectionManager()
