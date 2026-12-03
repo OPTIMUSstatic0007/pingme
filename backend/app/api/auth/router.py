@@ -6,7 +6,13 @@ from app.core.rate_limit import client_ip, limit_by_ip, login_lockout, too_many_
 from app.database.session import get_db
 from app.repositories.refresh_token_repository import RefreshTokenRepository
 from app.repositories.user_repository import UserRepository
-from app.schemas.auth import LoginRequest, RefreshTokenRequest, RegisterRequest, TokenResponse
+from app.schemas.auth import (
+    LoginRequest,
+    LogoutRequest,
+    RefreshTokenRequest,
+    RegisterRequest,
+    TokenResponse,
+)
 from app.schemas.user import UserResponse
 from app.services.auth_service import AuthError, AuthService
 
@@ -93,7 +99,7 @@ async def refresh(
     dependencies=[Depends(limit_by_ip("logout", limit=30, window_seconds=60))],
 )
 async def logout(
-    request: RefreshTokenRequest,
+    request: LogoutRequest,
     service: AuthService = Depends(get_auth_service),
 ):
-    await service.logout(request.refresh_token)
+    await service.logout(request.refresh_token, device_token=request.device_token)

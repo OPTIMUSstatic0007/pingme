@@ -104,7 +104,7 @@ class AuthService:
         await self.refresh_repository.commit()
         return tokens
 
-    async def logout(self, raw_refresh_token: str) -> None:
+    async def logout(self, raw_refresh_token: str, device_token: str | None = None) -> None:
         """End the session this refresh token belongs to. Silent if unknown."""
         stored = await self.refresh_repository.get_by_hash(
             hash_refresh_token(raw_refresh_token)
@@ -112,6 +112,13 @@ class AuthService:
         if stored is not None:
             await self.refresh_repository.revoke_family(stored.family_id)
         await self.refresh_repository.commit()
+
+        if stored is not None and device_token:
+            from app.repositories.device_token_repository import DeviceTokenRepository
+
+            await DeviceTokenRepository(self.refresh_repository.db).delete_for_user(
+                stored.user_id, device_token
+            )
 
     def _issue_tokens(self, user_id: UUID, family_id: UUID) -> TokenResponse:
         """Create an access + refresh pair and stage the refresh token."""

@@ -4,7 +4,9 @@ Tracks live calls on the server.
 The server follows each call (ring, answer, hang up) so it can:
 - end unanswered calls after CALL_RING_TIMEOUT_SECONDS (missed call)
 - tell a second caller the person is busy
-- tell a caller the person is offline
+- wake an offline callee's phone with a push (Phase 3); if they have no
+  registered phone, tell the caller the person is offline
+- hand a waiting call to the callee as soon as their app connects
 - tell the other side when someone drops off mid-call
 - refuse offer/answer/ICE messages between people who are not in a call
 - write every call to the calls table (call history)
@@ -30,7 +32,9 @@ from app.core.time import utcnow
 from app.database.session import AsyncSessionLocal
 from app.models.call import Call, CallStatus
 from app.repositories.call_repository import CallRepository
+from app.repositories.user_repository import UserRepository
 from app.schemas.signaling import SignalingMessage
+from app.services.push_service import get_push_sender, has_push_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +63,7 @@ class LiveCall:
     id: UUID = field(default_factory=uuid4)
     state: str = RINGING
     recorded: bool = False
+    pushed: bool = False  # callee was offline and woken by push
     timeout_task: asyncio.Task | None = None
 
     def peer_of(self, user_id: str) -> str:
@@ -122,6 +127,16 @@ class CallTracker:
         call = LiveCall(caller=sender, callee=callee, is_video=bool(message.payload.get("video")))
 
         if not self._is_online(callee):
+            if await self._can_push(callee):
+                # Ring the phone by push; the call waits for the app to connect.
+                self._start_ringing(call)
+                call.pushed = True
+                await self._record_start(call)
+                if await self._push_incoming_call(call) == 0:
+                    # No phone accepted the push (e.g. all tokens dead).
+                    await self._finish(call, CallStatus.UNAVAILABLE, reason="push-failed")
+                    await self._notify(sender, callee, "reject", "unavailable", call.id)
+                return False
             await self._record_finished(call, CallStatus.UNAVAILABLE)
             await self._notify(sender, callee, "reject", "unavailable", call.id)
             return False
@@ -131,9 +146,7 @@ class CallTracker:
             await self._notify(sender, callee, "reject", "busy", call.id)
             return False
 
-        self._by_user[sender] = call
-        self._by_user[callee] = call
-        call.timeout_task = asyncio.create_task(self._ring_timeout(call))
+        self._start_ringing(call)
         await self._record_start(call)
 
         message.payload["call_id"] = str(call.id)
@@ -160,6 +173,7 @@ class CallTracker:
         if call is None or call.caller != sender or call.state != RINGING:
             return False
         await self._finish(call, CallStatus.CANCELLED)
+        await self._push_ring_stopped(call, "cancelled")
         return True
 
     async def _on_hangup(self, sender: str, message: SignalingMessage) -> bool:
@@ -176,6 +190,14 @@ class CallTracker:
 
     # --- connection and timer events ------------------------------------------
 
+    async def on_connect(self, user_id: str) -> None:
+        """Hand a call that is still ringing for this user to their new connection."""
+        call = self.call_of(user_id)
+        if call is None or call.callee != user_id or call.state != RINGING:
+            return
+        payload = {"call_id": str(call.id), "video": call.is_video}
+        await self._send(user_id, {"from": call.caller, "type": "call", "payload": payload})
+
     async def on_disconnect(self, user_id: str) -> None:
         """The user's last connection closed: end their call and tell the peer."""
         call = self.call_of(user_id)
@@ -189,6 +211,7 @@ class CallTracker:
         elif user_id == call.caller:
             await self._finish(call, CallStatus.CANCELLED, reason="disconnected")
             await self._notify(peer, user_id, "cancel", "disconnected", call.id)
+            await self._push_ring_stopped(call, "cancelled")
         else:
             await self._finish(call, CallStatus.MISSED, reason="disconnected")
             await self._notify(peer, user_id, "reject", "unavailable", call.id)
@@ -204,8 +227,73 @@ class CallTracker:
         await self._finish(call, CallStatus.MISSED, reason="no-answer")
         await self._notify(call.caller, call.callee, "reject", "no-answer", call.id)
         await self._notify(call.callee, call.caller, "cancel", "no-answer", call.id)
+        await self._push_ring_stopped(call, "missed")
 
     # --- helpers -------------------------------------------------------------
+
+    def _start_ringing(self, call: LiveCall) -> None:
+        self._by_user[call.caller] = call
+        self._by_user[call.callee] = call
+        call.timeout_task = asyncio.create_task(self._ring_timeout(call))
+
+    # --- push (only for real users, i.e. UUID ids) ---------------------------
+
+    async def _can_push(self, user_id: str) -> bool:
+        uid = _as_uuid(user_id)
+        if uid is None or not get_push_sender().enabled:
+            return False
+        try:
+            return await has_push_tokens(uid)
+        except Exception:
+            logger.exception("could not look up push tokens")
+            return False
+
+    async def _push_incoming_call(self, call: LiveCall) -> int:
+        caller_name = call.caller
+        try:
+            async with AsyncSessionLocal() as db:
+                user = await UserRepository(db).get_by_id(UUID(call.caller))
+            if user is not None:
+                caller_name = user.username
+        except Exception:
+            logger.exception("could not look up caller name")
+
+        return await self._push(
+            call.callee,
+            {
+                "type": "incoming_call",
+                "call_id": str(call.id),
+                "caller_id": call.caller,
+                "caller_name": caller_name,
+                "is_video": "true" if call.is_video else "false",
+            },
+            ttl_seconds=settings.CALL_RING_TIMEOUT_SECONDS,
+        )
+
+    async def _push_ring_stopped(self, call: LiveCall, outcome: str) -> None:
+        """Stop the push-started ringing on a phone whose app never connected."""
+        if not call.pushed or self._is_online(call.callee):
+            return
+        await self._push(
+            call.callee,
+            {
+                "type": "call_ended",
+                "call_id": str(call.id),
+                "caller_id": call.caller,
+                "outcome": outcome,  # "cancelled" or "missed"
+            },
+            ttl_seconds=24 * 60 * 60,
+        )
+
+    async def _push(self, user_id: str, data: dict[str, str], ttl_seconds: int) -> int:
+        """Returns how many phones accepted the push."""
+        try:
+            return await get_push_sender().send_to_user(
+                UUID(user_id), data, ttl_seconds=ttl_seconds, collapse_key=data.get("call_id")
+            )
+        except Exception:
+            logger.exception(f"push {data.get('type')} to {user_id!r} failed")
+            return 0
 
     def _cancel_timeout(self, call: LiveCall) -> None:
         if call.timeout_task is not None:

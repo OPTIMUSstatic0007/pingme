@@ -59,11 +59,17 @@ async def send_to_user(user_id: str, message: dict) -> bool:
 _background_tasks: set[asyncio.Task] = set()
 
 
-def _run_detached(coro) -> None:
-    """Run cleanup to completion even if the calling handler is cancelled."""
+def _task_done(task: asyncio.Task) -> None:
+    _background_tasks.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        logger.error("background task failed", exc_info=task.exception())
+
+
+def run_detached(coro) -> None:
+    """Run work to completion in the background, even if the caller is cancelled."""
     task = asyncio.ensure_future(coro)
     _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
+    task.add_done_callback(_task_done)
 
 
 call_tracker = CallTracker(
@@ -123,11 +129,13 @@ async def secure_websocket_endpoint(websocket: WebSocket):
     await websocket.send_json(
         {"from": "server", "type": "connected", "payload": {"user_id": user_id}}
     )
+    await call_tracker.on_connect(user_id)
     await _relay_loop(websocket, user_id)
 
 
 async def insecure_dev_websocket_endpoint(websocket: WebSocket, user_id: str):
     await manager.connect(user_id, websocket)
+    await call_tracker.on_connect(user_id)
     await _relay_loop(websocket, user_id)
 
 
@@ -179,7 +187,7 @@ async def _relay_loop(websocket: WebSocket, user_id: str) -> None:
             # Only when this was the user's current connection; a reconnect
             # that replaced it keeps the call going. Runs as its own task so
             # the peer is still told even if this handler is being cancelled.
-            _run_detached(call_tracker.on_disconnect(user_id))
+            run_detached(call_tracker.on_disconnect(user_id))
         logger.info(
             f"cleanup user={user_id!r} removed={removed} "
             f"active={list(manager.active_connections.keys())}"

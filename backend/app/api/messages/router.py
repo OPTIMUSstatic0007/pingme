@@ -12,6 +12,9 @@ from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.message_repository import MessageRepository
 from app.schemas.message import MessageCreate, MessageResponse
 from app.services.message_service import MessageService
+from app.services.push_service import get_push_sender
+from app.websocket.connection_manager import manager
+from app.websocket.router import run_detached
 
 router = APIRouter(
     prefix="/messages",
@@ -41,13 +44,35 @@ async def send_message(
     service: MessageService = Depends(get_message_service),
 ):
     try:
-        return await service.send_message(
+        message = await service.send_message(
             conversation_id=request.conversation_id,
             sender_id=current_user.id,
             content=request.content,
         )
     except (LookupError, PermissionError) as e:
         raise _http_error(e)
+
+    recipient_id = await service.recipient_of(request.conversation_id, current_user.id)
+    if recipient_id is not None and str(recipient_id) not in manager.active_connections:
+        # Offline: tell their phone. The text itself is not sent through Google.
+        run_detached(
+            get_push_sender().send_to_user(
+                recipient_id,
+                {
+                    "type": "new_message",
+                    "conversation_id": str(message.conversation_id),
+                    "message_id": str(message.id),
+                    "sender_id": str(current_user.id),
+                },
+                notification={
+                    "title": "PingMe",
+                    "body": f"New message from {current_user.username}",
+                },
+                ttl_seconds=7 * 24 * 60 * 60,
+                collapse_key=str(message.conversation_id),
+            )
+        )
+    return message
 
 
 @router.get("/{conversation_id}", response_model=List[MessageResponse])
