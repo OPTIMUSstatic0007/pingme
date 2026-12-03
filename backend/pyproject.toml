@@ -16,6 +16,7 @@ select = ["E", "F"]
 "__init__.py" = ["F401"]
 "alembic/env.py" = ["E402"]
 "app/database/base.py" = ["E402", "F401", "F403"]
+"tests/*" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
