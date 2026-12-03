@@ -21,6 +21,7 @@ import argparse
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -57,7 +58,25 @@ def wait_for(url: str, seconds: int) -> bool:
     return False
 
 
+class GoLiveError(Exception):
+    """A step failed; main() stops whatever was started and explains."""
+
+
+def port_is_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        try:
+            probe.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
 def start_server(port: int) -> subprocess.Popen:
+    if not port_is_free(port):
+        raise GoLiveError(
+            f"Port {port} is already in use, probably a PingMe server that is still running "
+            f"(an earlier run or backend/run.py). Close it, or use --port with another number."
+        )
     env = {
         **os.environ,
         "HOST": "127.0.0.1",
@@ -67,38 +86,69 @@ def start_server(port: int) -> subprocess.Popen:
         "TRUST_PROXY_HEADERS": "true",     # real client IPs from Cloudflare
     }
     server = subprocess.Popen([sys.executable, str(BACKEND / "run.py")], env=env)
-    if not wait_for(f"http://127.0.0.1:{port}/health", 30):
-        server.terminate()
-        sys.exit("The server did not start. Check backend/.env and that Postgres is running.")
-    return server
+    for _ in range(30):
+        if server.poll() is not None:
+            raise GoLiveError("The server stopped while starting (see its messages above).")
+        if wait_for(f"http://127.0.0.1:{port}/health", 1):
+            return server
+    server.terminate()
+    raise GoLiveError("The server did not start. Check backend/.env and that Postgres is running.")
 
 
-def start_tunnel(port: int) -> tuple[subprocess.Popen, str, threading.Event]:
-    tunnel = subprocess.Popen(
-        [find_cloudflared(), "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    found: list[str] = []
-    registered = threading.Event()
+class Tunnel:
+    """One cloudflared quick tunnel and what it has printed."""
 
-    def read_output():
-        for line in tunnel.stdout:
-            if not found and (match := TUNNEL_URL.search(line)):
-                found.append(match.group(0))
+    def __init__(self, port: int):
+        self.process = subprocess.Popen(
+            [find_cloudflared(), "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        self.url: str | None = None
+        self.registered = threading.Event()
+        self.lines: list[str] = []
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        for line in self.process.stdout:
+            self.lines = (self.lines + [line.rstrip()])[-15:]
+            if self.url is None and (match := TUNNEL_URL.search(line)):
+                self.url = match.group(0)
             if REGISTERED.search(line):
-                registered.set()
+                self.registered.set()
 
-    threading.Thread(target=read_output, daemon=True).start()
-    for _ in range(60):
-        if found:
-            return tunnel, found[0], registered
-        time.sleep(0.5)
-    tunnel.terminate()
-    sys.exit("cloudflared did not report a tunnel address.")
+    def wait_for_url(self, seconds: int) -> bool:
+        end = time.time() + seconds
+        while time.time() < end and self.process.poll() is None:
+            if self.url:
+                return True
+            time.sleep(0.5)
+        return self.url is not None
+
+    def stop(self) -> None:
+        if self.process.poll() is None:
+            self.process.terminate()
+
+
+def start_tunnel(port: int, attempts: int = 3) -> Tunnel:
+    """Cloudflare's free quick-tunnel service is sometimes slow; retry."""
+    for attempt in range(1, attempts + 1):
+        tunnel = Tunnel(port)
+        if tunnel.wait_for_url(60):
+            return tunnel
+        tunnel.stop()
+        print(f"  No tunnel address yet (attempt {attempt} of {attempts}). cloudflared said:")
+        for line in tunnel.lines[-6:]:
+            print("    " + line)
+        if attempt < attempts:
+            time.sleep(10)
+    raise GoLiveError(
+        "Cloudflare did not give a tunnel address. Their free quick tunnels are sometimes "
+        "busy; try again in a few minutes."
+    )
 
 
 def publish(url: str) -> None:
@@ -125,15 +175,18 @@ def main() -> None:
     parser.add_argument("--no-publish", action="store_true", help="do not update Remote Config")
     args = parser.parse_args()
 
-    print("Starting the server in live mode...")
-    server = start_server(args.port)
-    print("Opening the Cloudflare tunnel...")
-    tunnel, url, registered = start_tunnel(args.port)
+    server: subprocess.Popen | None = None
+    tunnel: Tunnel | None = None
     try:
+        print("Starting the server in live mode...")
+        server = start_server(args.port)
+        print("Opening the Cloudflare tunnel...")
+        tunnel = start_tunnel(args.port)
+        url = tunnel.url
         # Check only after Cloudflare has the tunnel: asking for a brand-new
         # name too early makes Windows cache "not found" for minutes.
-        if not registered.wait(60):
-            sys.exit("cloudflared did not connect to Cloudflare. Check the internet connection.")
+        if not tunnel.registered.wait(60):
+            raise GoLiveError("cloudflared did not connect to Cloudflare. Check the internet.")
         time.sleep(5)
         if wait_for(f"{url}/health", 90):
             print(f"\nPingMe is live at {url}\n")
@@ -143,16 +196,20 @@ def main() -> None:
         if not args.no_publish:
             publish(url)
         print("Press Ctrl+C to stop.")
-        while server.poll() is None and tunnel.poll() is None:
+        while server.poll() is None and tunnel.process.poll() is None:
             time.sleep(1)
         print("The server or the tunnel stopped.")
+    except GoLiveError as e:
+        print(f"\n{e}")
+        sys.exit(1)
     except KeyboardInterrupt:
         print("\nStopping...")
     finally:
-        for process in (tunnel, server):
-            if process.poll() is None:
-                process.terminate()
-
+        # Never leave a server or tunnel running behind.
+        if tunnel is not None:
+            tunnel.stop()
+        if server is not None and server.poll() is None:
+            server.terminate()
 
 if __name__ == "__main__":
     main()
