@@ -39,6 +39,8 @@ run.py            development server
 | POST | `/messages/` | yes | Send a message |
 | GET | `/messages/{conversation_id}` | yes | Messages in a conversation |
 | PATCH | `/messages/{id}/read` | yes | Mark read (recipient only) |
+| GET | `/calls/ice-servers` | yes | STUN/TURN servers for `RTCPeerConnection` (fetch before each call) |
+| GET | `/calls/history` | yes | My calls, newest first (`limit`, `before` for paging) |
 | WS | `/ws` | yes | Signaling relay |
 | WS | `/ws/{user_id}` | **no** | Dev only, exists when `ALLOW_INSECURE_DEV_WS=true` |
 
@@ -81,6 +83,34 @@ Server to recipient (`from` is always the sender's authenticated ID):
 ```
 
 Types: `offer`, `answer`, `ice-candidate`, `call`, `accept`, `reject`, `cancel`, `hangup`, `call-start`, `call-end`.
+
+## How the server follows a call
+
+The server tracks every call (`app/websocket/call_tracker.py`) and writes it to the `calls` table.
+
+1. Caller sends `call`. The callee receives it with `payload.call_id` added. Send `{"video": true}` in the payload for a video call.
+2. Callee sends `accept` or `reject`; caller can `cancel` while it rings.
+3. `offer`, `answer` and `ice-candidate` are **only relayed between two people in the same call**. Anything else is dropped. An ICE restart is just a new `offer` during the call.
+4. Either side sends `hangup`.
+
+The server sends these notices itself. They use the types the app already handles, with `from` set to the other person and a `reason`:
+
+| Situation | Caller receives | Callee receives |
+|---|---|---|
+| Callee already in a call | `reject`, reason `busy` | nothing (shows as missed in history) |
+| Callee offline | `reject`, reason `unavailable` | nothing (missed) |
+| No answer in `CALL_RING_TIMEOUT_SECONDS` (45) | `reject`, reason `no-answer` | `cancel`, reason `no-answer` |
+| Caller already in another call | `reject`, reason `already-in-call` | nothing |
+| Other side's connection drops mid-call | `hangup`, reason `disconnected` | `hangup`, reason `disconnected` |
+
+Call statuses in history: `ringing`, `active`, `ended`, `rejected`, `cancelled`, `missed`, `busy`, `unavailable`, `failed`. Incoming calls you never answered have `missed: true`. Live calls are kept in memory, so on restart the server marks calls still ringing or active as `failed`.
+
+## TURN (call relay)
+
+`GET /calls/ice-servers` returns STUN by default. To add TURN, set `TURN_URLS` plus either:
+
+- `TURN_SECRET`, the same value as coturn's `static-auth-secret`. The server then hands out credentials that expire after `TURN_CREDENTIAL_TTL_SECONDS` (12 h), so nothing permanent ships in the app.
+- `TURN_USERNAME` / `TURN_PASSWORD` for a hosted free TURN service. Only logged-in users get them.
 
 ## Migrations
 
