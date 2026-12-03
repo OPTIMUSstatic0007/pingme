@@ -13,6 +13,7 @@ import 'package:pingme/services/chat/chat_cache.dart';
 import 'package:pingme/services/chat/chat_models.dart';
 import 'package:pingme/services/chat/chat_store.dart';
 import 'package:pingme/services/realtime/realtime_service.dart';
+import 'package:pingme/ui/theme.dart';
 
 final me = PingMeUser(id: 'me-id', username: 'aditya');
 
@@ -69,6 +70,9 @@ class FakeChatApi implements ChatApi {
 }
 
 void main() {
+  // The pulsing call ring would keep pumpAndSettle waiting forever.
+  setUpAll(() => Motion.loops = false);
+
   testWidgets('signed out: shows Continue with Google', (tester) async {
     await tester.pumpWidget(MaterialApp(home: AuthGate(auth: FakeAuth())));
     await tester.pumpAndSettle();
@@ -93,7 +97,10 @@ void main() {
 
     expect(find.text('Bob'), findsOneWidget);
     expect(find.text('see you at 5'), findsOneWidget);
-    expect(find.text('2'), findsOneWidget); // unread badge
+    expect(find.text('2'), findsOneWidget); // unread count on the chat
+    expect(find.text('1'), findsOneWidget); // chats with unread, on the Chats tab
+    expect(find.text('Calls'), findsOneWidget); // bottom tabs
+    expect(find.text('You'), findsOneWidget);
     expect(find.text('New chat'), findsOneWidget);
     expect(find.textContaining('Waiting for Wi-Fi'), findsOneWidget);
   });

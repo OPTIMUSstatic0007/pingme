@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../services/auth/auth_service.dart';
 import '../services/call/call_controller.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
 import 'widgets/time_label.dart';
 
 class CallRecord {
@@ -77,54 +80,113 @@ class _CallsScreenState extends State<CallsScreen> {
   @override
   Widget build(BuildContext context) {
     final records = _records;
+    final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Calls')),
+      appBar: AppBar(
+        toolbarHeight: 64,
+        title: Text('Calls', style: theme.textTheme.headlineMedium),
+      ),
       body: RefreshIndicator(
         onRefresh: _load,
         child: records == null
             ? ListView(children: [
                 const SizedBox(height: 120),
-                Center(child: _error == null ? const CircularProgressIndicator() : Text(_error!)),
+                Center(
+                  child: _error == null
+                      ? const CircularProgressIndicator(strokeWidth: 2.5)
+                      : EmptyState(
+                          icon: Icons.cloud_off_rounded,
+                          title: 'Could not load calls',
+                          message: 'Pull down to try again.',
+                        ),
+                ),
               ])
             : records.isEmpty
                 ? ListView(children: const [
-                    SizedBox(height: 120),
-                    Center(child: Text('No calls yet')),
+                    SizedBox(height: 80),
+                    EmptyState(
+                      icon: Icons.call_outlined,
+                      title: 'No calls yet',
+                      message: 'Open a chat and tap the phone icon to call someone.',
+                    ),
                   ])
-                : ListView.separated(
+                : ListView.builder(
+                    padding: const EdgeInsets.only(bottom: Space.xl),
                     itemCount: records.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1, indent: 72),
-                    itemBuilder: (context, i) {
-                      final r = records[i];
-                      final color = r.missed ? Theme.of(context).colorScheme.error : null;
-                      return ListTile(
-                        leading: CircleAvatar(child: Text(r.otherName.characters.first.toUpperCase())),
-                        title: Text(r.otherName, style: TextStyle(color: color)),
-                        subtitle: Row(
-                          children: [
-                            Icon(
-                              r.incoming ? Icons.call_received : Icons.call_made,
-                              size: 16,
-                              color: color,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(r.detail, style: TextStyle(color: color)),
-                          ],
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(shortTime(r.startedAt), style: Theme.of(context).textTheme.bodySmall),
-                            IconButton(
-                              tooltip: 'Call ${r.otherName}',
-                              icon: const Icon(Icons.call),
-                              onPressed: () => widget.calls.start(CallPeer(id: r.otherId, name: r.otherName)),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
+                    itemBuilder: (context, i) => _CallTile(
+                      record: records[i],
+                      onCall: () {
+                        HapticFeedback.selectionClick();
+                        widget.calls.start(CallPeer(id: records[i].otherId, name: records[i].otherName));
+                      },
+                    ),
                   ),
+      ),
+    );
+  }
+}
+
+class _CallTile extends StatelessWidget {
+  const _CallTile({required this.record, required this.onCall});
+
+  final CallRecord record;
+  final VoidCallback onCall;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final r = record;
+    final accent = r.missed ? scheme.error : scheme.onSurfaceVariant;
+    return InkWell(
+      onTap: onCall,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: 10),
+        child: Row(
+          children: [
+            Avatar(name: r.otherName, size: 48),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    r.otherName,
+                    style: theme.textTheme.titleMedium?.copyWith(color: r.missed ? scheme.error : null),
+                  ),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      Icon(
+                        r.missed
+                            ? Icons.call_missed_rounded
+                            : r.incoming
+                                ? Icons.call_received_rounded
+                                : Icons.call_made_rounded,
+                        size: 16,
+                        color: r.missed ? scheme.error : (r.seconds != null ? Brand.green : accent),
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          '${r.detail} · ${shortTime(r.startedAt)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(color: accent),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            IconButton.filledTonal(
+              tooltip: 'Call ${r.otherName}',
+              icon: const Icon(Icons.call_rounded),
+              onPressed: onCall,
+            ),
+          ],
+        ),
       ),
     );
   }
