@@ -253,16 +253,17 @@ def test_only_the_recipient_can_mark_a_message_read(client):
 
 def test_websocket_relay_with_header_auth(client):
     alice, bob = new_user(client), new_user(client)
-    offer = {"to": bob["id"], "type": "offer", "payload": {"sdp": "v=0", "type": "offer"}}
+    invite = {"to": bob["id"], "type": "call", "payload": {"video": False}}
 
     with client.websocket_connect("/ws", headers=alice["headers"]) as ws_alice:
         assert ws_alice.receive_json()["payload"]["user_id"] == alice["id"]
         with client.websocket_connect("/ws", headers=bob["headers"]) as ws_bob:
             ws_bob.receive_json()
-            ws_alice.send_json(offer)
+            ws_alice.send_json(invite)
             relayed = ws_bob.receive_json()
 
-    assert relayed == {"from": alice["id"], "type": "offer", "payload": offer["payload"]}
+    assert relayed["from"] == alice["id"] and relayed["type"] == "call"
+    assert relayed["payload"]["video"] is False and "call_id" in relayed["payload"]
 
 
 def test_websocket_auth_with_first_frame(client):

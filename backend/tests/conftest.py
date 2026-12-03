@@ -48,6 +48,15 @@ def reset_rate_limits():
     yield
 
 
+@pytest.fixture(autouse=True)
+def reset_call_tracker(client):
+    from app.websocket.router import call_tracker
+
+    client.portal.call(call_tracker.reset)
+    yield
+    client.portal.call(call_tracker.reset)
+
+
 def sync_db_url() -> str:
     """Plain psycopg URL for tests that poke the database directly."""
     return TEST_DATABASE_URL.replace("postgresql+psycopg://", "postgresql://")
