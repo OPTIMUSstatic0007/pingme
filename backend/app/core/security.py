@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 import jwt
 import hashlib
 from jwt import InvalidTokenError, ExpiredSignatureError
-from fastapi import Depends, HTTPException, status
+from fastapi import HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from passlib.context import CryptContext
 

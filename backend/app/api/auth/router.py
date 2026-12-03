@@ -5,7 +5,7 @@ from app.schemas.auth import LoginRequest, TokenResponse
 from app.database.session import get_db
 from app.repositories.user_repository import UserRepository
 from app.repositories.refresh_token_repository import RefreshTokenRepository
-from app.schemas.auth import MessageResponse, RegisterRequest
+from app.schemas.auth import RegisterRequest
 from app.schemas.user import UserResponse
 from app.services.auth_service import AuthService
 

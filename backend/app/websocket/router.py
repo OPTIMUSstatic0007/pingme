@@ -71,7 +71,10 @@ async def websocket_endpoint(websocket: WebSocket, user_id: str):
                         f"from={user_id!r} to={recipient_id!r}"
                     )
                 else:
-                    logger.info(f"Recipient '{recipient_id}' not connected. Active: {list(manager.active_connections.keys())}")
+                    logger.info(
+                        f"Recipient '{recipient_id}' not connected. "
+                        f"Active: {list(manager.active_connections.keys())}"
+                    )
             except ValidationError as e:
                 logger.warning(f"ValidationError from {user_id}: {e}")
             except Exception as e:
