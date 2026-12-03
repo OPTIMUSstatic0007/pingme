@@ -18,6 +18,9 @@ class SignalingService {
   /// Callback for incoming signaling messages.
   Future<void> Function(Map<String, dynamic> message)? onMessage;
 
+  /// Called when the connection drops on its own (not via [disconnect]).
+  void Function()? onDisconnected;
+
   /// True only while the underlying dart:io socket is open.
   bool get isConnected => _socket?.readyState == WebSocket.open;
 
@@ -114,8 +117,23 @@ class SignalingService {
         _channel = null;
         _socket = null;
         _userId = null;
+        onDisconnected?.call();
       },
     );
+  }
+
+  /// Send any JSON frame (used for `chat.*` frames, which have no `to`).
+  /// Returns false when not connected.
+  bool sendRaw(Map<String, dynamic> frame) {
+    final socket = _socket;
+    if (socket == null || socket.readyState != WebSocket.open) return false;
+    try {
+      _channel!.sink.add(jsonEncode(frame));
+      return true;
+    } catch (error) {
+      print('[SignalingService] sendRaw failed: $error');
+      return false;
+    }
   }
 
   /// Send one text JSON signaling message.

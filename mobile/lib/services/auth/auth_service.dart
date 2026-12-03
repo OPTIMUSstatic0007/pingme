@@ -118,6 +118,16 @@ class AuthService extends ChangeNotifier {
     }
   }
 
+  /// POST with the signed-in user's token (refreshes once on 401).
+  Future<dynamic> authorizedPost(String path, {Object? body}) async {
+    try {
+      return await _api.post(path, body: body, token: await _storage.accessToken);
+    } on ApiException catch (e) {
+      if (e.statusCode != 401) rethrow;
+      return _api.post(path, body: body, token: await _refresh());
+    }
+  }
+
   /// Turn a username into the user's ID (for calling them).
   Future<PingMeUser> lookupUser(String username) async {
     final json = await _call(() => authorizedGet('/users/lookup', query: {'username': username}));
