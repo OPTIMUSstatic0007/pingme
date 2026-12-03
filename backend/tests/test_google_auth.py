@@ -150,3 +150,21 @@ def test_username_must_be_free_and_valid(client):
     assert taken.status_code == 409
     invalid = client.patch("/users/me", json={"username": "no spaces!"}, headers=alice["headers"])
     assert invalid.status_code == 422
+
+
+# --- GET /users/lookup ------------------------------------------------------
+
+
+def test_lookup_by_username_hides_email(client):
+    alice, bob = new_user(client), new_user(client)
+    response = client.get("/users/lookup", params={"username": bob["username"]}, headers=alice["headers"])
+    assert response.status_code == 200
+    assert response.json() == {"id": bob["id"], "username": bob["username"], "display_name": None}
+
+
+def test_lookup_unknown_username_and_needs_login(client):
+    alice = new_user(client)
+    missing = client.get("/users/lookup", params={"username": "nobody_here_x"}, headers=alice["headers"])
+    assert missing.status_code == 404
+    assert client.get("/users/lookup", params={"username": "anyone"}).status_code == 401
+
