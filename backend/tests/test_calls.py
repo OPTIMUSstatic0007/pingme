@@ -106,6 +106,9 @@ def test_answered_call_is_relayed_and_recorded(client):
         assert ws_a.receive_json()["type"] == "answer"
         send(ws_a, bob, "ice-candidate", {"candidate": "c"})
         assert ws_b.receive_json()["type"] == "ice-candidate"
+        send(ws_a, bob, "video-state", {"on": True})
+        relayed = ws_b.receive_json()
+        assert relayed["type"] == "video-state" and relayed["payload"] == {"on": True}
 
         send(ws_a, bob, "hangup")
         assert ws_b.receive_json()["type"] == "hangup"
@@ -126,8 +129,9 @@ def test_media_messages_need_an_active_call(client):
     with online(client, alice, bob) as (ws_a, ws_b):
         send(ws_a, bob, "offer", {"sdp": "spam", "type": "offer"})
         send(ws_a, bob, "ice-candidate", {"candidate": "spam"})
+        send(ws_a, bob, "video-state", {"on": True})
         send(ws_a, bob, "call")
-        # The offer and candidate were dropped; the first thing Bob sees is the call.
+        # The offer, candidate and video-state were dropped; the first thing Bob sees is the call.
         assert ws_b.receive_json()["type"] == "call"
 
 

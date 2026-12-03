@@ -201,6 +201,15 @@ class _ChatScreenState extends State<ChatScreen> {
             actions: [
               if (chat != null)
                 IconButton(
+                  tooltip: 'Video call ${chat.title}',
+                  icon: const Icon(Icons.videocam_outlined),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    widget.calls.start(CallPeer(id: chat.otherUser.id, name: chat.title), video: true);
+                  },
+                ),
+              if (chat != null)
+                IconButton(
                   tooltip: 'Call ${chat.title}',
                   icon: const Icon(Icons.call_outlined),
                   onPressed: () {

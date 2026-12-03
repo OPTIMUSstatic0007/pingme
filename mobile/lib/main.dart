@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'core/call_settings.dart';
 import 'core/server_discovery.dart';
 import 'screens/call_screen.dart';
 import 'screens/home_screen.dart';
@@ -24,6 +25,7 @@ final navigatorKey = GlobalKey<NavigatorState>();
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await ThemeController.instance.load();
+  await CallSettings.instance.load();
   try {
     // Needs android/app/google-services.json; without it the app runs with
     // push turned off.
