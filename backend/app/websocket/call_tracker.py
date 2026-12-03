@@ -64,6 +64,7 @@ class LiveCall:
     state: str = RINGING
     recorded: bool = False
     pushed: bool = False  # callee was offline and woken by push
+    caller_name: str | None = None
     timeout_task: asyncio.Task | None = None
 
     def peer_of(self, user_id: str) -> str:
@@ -125,6 +126,7 @@ class CallTracker:
             return False
 
         call = LiveCall(caller=sender, callee=callee, is_video=bool(message.payload.get("video")))
+        call.caller_name = await self._username(sender)
 
         if not self._is_online(callee):
             if await self._can_push(callee):
@@ -150,6 +152,7 @@ class CallTracker:
         await self._record_start(call)
 
         message.payload["call_id"] = str(call.id)
+        message.payload["caller_name"] = call.caller_name
         return True
 
     async def _on_accept(self, sender: str, message: SignalingMessage) -> bool:
@@ -206,7 +209,11 @@ class CallTracker:
         call = self.call_of(user_id)
         if call is None or call.callee != user_id or call.state != RINGING:
             return
-        payload = {"call_id": str(call.id), "video": call.is_video}
+        payload = {
+            "call_id": str(call.id),
+            "video": call.is_video,
+            "caller_name": call.caller_name,
+        }
         await self._send(user_id, {"from": call.caller, "type": "call", "payload": payload})
 
     async def on_disconnect(self, user_id: str) -> None:
@@ -259,15 +266,21 @@ class CallTracker:
             logger.exception("could not look up push tokens")
             return False
 
-    async def _push_incoming_call(self, call: LiveCall) -> int:
-        caller_name = call.caller
+    async def _username(self, user_id: str) -> str:
+        """Username for the call screens; the id itself for dev-route test ids."""
+        uid = _as_uuid(user_id)
+        if uid is None:
+            return user_id
         try:
             async with AsyncSessionLocal() as db:
-                user = await UserRepository(db).get_by_id(UUID(call.caller))
-            if user is not None:
-                caller_name = user.username
+                user = await UserRepository(db).get_by_id(uid)
+            return user.username if user is not None else user_id
         except Exception:
             logger.exception("could not look up caller name")
+            return user_id
+
+    async def _push_incoming_call(self, call: LiveCall) -> int:
+        caller_name = call.caller_name or call.caller
 
         return await self._push(
             call.callee,
