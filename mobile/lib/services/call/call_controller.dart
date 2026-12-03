@@ -27,6 +27,7 @@ class CallController extends ChangeNotifier {
     required Future<Map<String, dynamic>?> Function() iceConfiguration,
     void Function()? onCallUiShouldClose,
     this.endedScreenDuration = const Duration(seconds: 2),
+    this.connectTimeout = const Duration(seconds: 30),
   })  : _send = send,
         _createMedia = createMedia,
         _iceConfiguration = iceConfiguration,
@@ -37,6 +38,10 @@ class CallController extends ChangeNotifier {
   final Future<Map<String, dynamic>?> Function() _iceConfiguration;
   final void Function()? _closeCallUi;
   final Duration endedScreenDuration;
+
+  /// Give up if the audio has not connected by then (a network blocking
+  /// direct calls and no relay that works), instead of "Connecting..." forever.
+  final Duration connectTimeout;
 
   CallPhase _phase = CallPhase.idle;
   CallPhase get phase => _phase;
@@ -58,6 +63,7 @@ class CallController extends ChangeNotifier {
   CallMedia? _media;
   final CallTimer _timer = CallTimer();
   Timer? _resetTimer;
+  Timer? _connectTimer;
   String? _autoAcceptCallId;
 
   // --- actions ---------------------------------------------------------------
@@ -204,7 +210,9 @@ class CallController extends ChangeNotifier {
         if (to != null) _send(to, 'ice-candidate', c);
       }
       ..onConnected = _onConnected
-      ..onFailed = () => _end('Connection lost');
+      ..onFailed = () => _failConnection(_phase == CallPhase.connected
+          ? 'Connection lost'
+          : "Couldn't connect. The network may be blocking calls.");
     _media = media;
     Map<String, dynamic>? ice;
     try {
@@ -223,6 +231,20 @@ class CallController extends ChangeNotifier {
       notifyListeners();
     };
     _timer.start();
+  }
+
+  /// The audio path failed or never came up: tell the other phone, then end.
+  Future<void> _failConnection(String reason) async {
+    if (_phase != CallPhase.connecting && _phase != CallPhase.connected) return;
+    final to = peer?.id;
+    if (to != null) {
+      try {
+        await _send(to, 'hangup', {});
+      } catch (e) {
+        debugPrint('[Call] hangup after failure: $e');
+      }
+    }
+    await _end(reason);
   }
 
   Future<void> _end(String reason) async {
@@ -261,12 +283,23 @@ class CallController extends ChangeNotifier {
 
   void _setPhase(CallPhase value) {
     _phase = value;
+    _connectTimer?.cancel();
+    _connectTimer = null;
+    if (value == CallPhase.connecting) {
+      _connectTimer = Timer(connectTimeout, () {
+        if (_phase == CallPhase.connecting) {
+          debugPrint('[Call] audio did not connect within $connectTimeout');
+          _failConnection("Couldn't connect. The network may be blocking calls.");
+        }
+      });
+    }
     notifyListeners();
   }
 
   @override
   void dispose() {
     _resetTimer?.cancel();
+    _connectTimer?.cancel();
     _timer.dispose();
     _media?.close();
     super.dispose();
