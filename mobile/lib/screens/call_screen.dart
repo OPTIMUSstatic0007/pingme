@@ -5,6 +5,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../services/call/call_controller.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import '../ui/people.dart';
 
 /// Full-screen call UI. Follows the controller and closes itself when the
 /// call is over.
@@ -167,7 +168,11 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
                               shape: BoxShape.circle,
                               border: Border.all(color: Colors.white.withValues(alpha: 0.18), width: 2),
                             ),
-                            child: Avatar(name: name.isEmpty ? '?' : name, size: 128),
+                            child: Avatar(
+                              name: name.isEmpty ? '?' : name,
+                              size: 128,
+                              imageUrl: People.instance.byId(_call.peer?.id)?.avatarUrl,
+                            ),
                           ),
                         ),
                       ),
@@ -298,7 +303,12 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
                 else if (showLocalBig)
                   local()
                 else
-                  _NoVideo(name: name, pulse: _pulse, waiting: _waiting),
+                  _NoVideo(
+                    name: name,
+                    pulse: _pulse,
+                    waiting: _waiting,
+                    imageUrl: People.instance.byId(_call.peer?.id)?.avatarUrl,
+                  ),
                 if (!remoteLive && connected)
                   Align(
                     alignment: const Alignment(0, 0.45),
@@ -441,9 +451,10 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
 
 /// Avatar on the call gradient, used when there is no video to show.
 class _NoVideo extends StatelessWidget {
-  const _NoVideo({required this.name, required this.pulse, required this.waiting});
+  const _NoVideo({required this.name, required this.pulse, required this.waiting, this.imageUrl});
 
   final String name;
+  final String? imageUrl;
   final AnimationController pulse;
   final bool waiting;
 
@@ -472,7 +483,7 @@ class _NoVideo extends StatelessWidget {
                 child!,
               ],
             ),
-            child: Avatar(name: name.isEmpty ? '?' : name, size: 128),
+            child: Avatar(name: name.isEmpty ? '?' : name, size: 128, imageUrl: imageUrl),
           ),
         ),
       ),

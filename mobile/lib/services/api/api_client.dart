@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -37,18 +38,37 @@ class ApiClient {
   Future<dynamic> patch(String path, {Object? body, String? token}) =>
       _send('PATCH', path, body: body, token: token);
 
+  Future<dynamic> delete(String path, {String? token}) => _send('DELETE', path, token: token);
+
+  /// PUT raw bytes (a photo); returns the JSON reply.
+  Future<dynamic> putBytes(String path, Uint8List bytes, {String? token}) =>
+      _send('PUT', path, bytes: bytes, token: token);
+
+  /// GET raw bytes (a photo).
+  Future<Uint8List> getBytes(String path, {String? token}) async {
+    final request = http.Request('GET', Uri.parse('$_baseUrl$path'));
+    if (token != null) request.headers['Authorization'] = 'Bearer $token';
+    final response = await http.Response.fromStream(
+      await _client.send(request).timeout(const Duration(seconds: 20)),
+    );
+    if (response.statusCode >= 400) throw ApiException(response.statusCode, 'Request failed');
+    return response.bodyBytes;
+  }
+
   Future<dynamic> _send(
     String method,
     String path, {
     Object? body,
+    Uint8List? bytes,
     String? token,
     Map<String, String>? query,
   }) async {
     final uri = Uri.parse('$_baseUrl$path').replace(queryParameters: query);
     final request = http.Request(method, uri)
-      ..headers['Content-Type'] = 'application/json';
+      ..headers['Content-Type'] = bytes != null ? 'application/octet-stream' : 'application/json';
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
     if (body != null) request.body = jsonEncode(body);
+    if (bytes != null) request.bodyBytes = bytes;
 
     final response = await http.Response.fromStream(
       await _client.send(request).timeout(const Duration(seconds: 15)),

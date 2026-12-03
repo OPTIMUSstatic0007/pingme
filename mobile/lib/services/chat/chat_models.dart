@@ -110,11 +110,7 @@ class ConversationSummary {
 
   Map<String, dynamic> toJson() => {
         'id': id,
-        'other_user': {
-          'id': otherUser.id,
-          'username': otherUser.username,
-          'display_name': otherUser.displayName,
-        },
+        'other_user': otherUser.toJson(),
         'updated_at': updatedAt.toUtc().toIso8601String(),
         'last_message': lastMessage?.toJson(),
         'unread_count': unreadCount,

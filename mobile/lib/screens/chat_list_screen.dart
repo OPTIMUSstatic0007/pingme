@@ -225,7 +225,7 @@ class _ChatTile extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: 10),
         child: Row(
           children: [
-            Avatar(name: chat.title, size: 52),
+            Avatar(name: chat.title, size: 52, imageUrl: chat.otherUser.avatarUrl),
             const SizedBox(width: 14),
             Expanded(
               child: Column(

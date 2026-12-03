@@ -11,6 +11,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'widgets/connection_banner.dart';
 import 'widgets/time_label.dart';
+import 'profile_screen.dart';
 
 /// One conversation: grouped bubbles with day headers, ticks, typing,
 /// older messages on scroll.
@@ -170,33 +171,47 @@ class _ChatScreenState extends State<ChatScreen> {
         return Scaffold(
           appBar: AppBar(
             titleSpacing: 0,
-            title: Row(
-              children: [
-                Avatar(name: title, size: 40),
-                const SizedBox(width: Space.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title, style: theme.textTheme.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      AnimatedSwitcher(
-                        duration: Motion.fast,
-                        child: typing
-                            ? Text(
-                                'typing…',
-                                key: const ValueKey('typing'),
-                                style: theme.textTheme.bodySmall?.copyWith(color: scheme.primary),
-                              )
-                            : Text(
-                                chat == null ? '' : '@${chat.otherUser.username}',
-                                key: const ValueKey('username'),
-                                style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                              ),
+            title: InkWell(
+              borderRadius: BorderRadius.circular(Radii.sm),
+              onTap: chat == null
+                  ? null
+                  : () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => ProfileScreen(
+                            user: chat.otherUser,
+                            calls: widget.calls,
+                            onMessage: () => Navigator.of(context).pop(),
+                          ),
+                        ),
                       ),
-                    ],
+              child: Row(
+                children: [
+                  Avatar(name: title, size: 40, imageUrl: chat?.otherUser.avatarUrl),
+                  const SizedBox(width: Space.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: theme.textTheme.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        AnimatedSwitcher(
+                          duration: Motion.fast,
+                          child: typing
+                              ? Text(
+                                  'typing…',
+                                  key: const ValueKey('typing'),
+                                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.primary),
+                                )
+                              : Text(
+                                  chat == null ? '' : '@${chat.otherUser.username}',
+                                  key: const ValueKey('username'),
+                                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                                ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             actions: [
               if (chat != null)

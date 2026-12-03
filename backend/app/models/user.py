@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, List
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, LargeBinary, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.time import utcnow
@@ -50,6 +50,16 @@ class User(Base):
         nullable=True,
     )
 
+    # Short status line shown on your profile ("Available", "At work").
+    about: Mapped[str | None] = mapped_column(String(140), nullable=True)
+
+    # When the profile photo last changed; None = no photo. Also used to
+    # bust caches: the photo URL carries it.
+    avatar_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         default=True,
@@ -87,4 +97,22 @@ class User(Base):
     messages: Mapped[List["Message"]] = relationship(
         "Message",
         viewonly=True,
+    )
+
+
+class UserAvatar(Base):
+    """Profile photo bytes, kept in the database so backups include them."""
+
+    __tablename__ = "user_avatars"
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    content_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+        onupdate=utcnow,
     )

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'chat_api.dart';
 import 'chat_cache.dart';
 import 'chat_models.dart';
+import '../../ui/people.dart';
 
 /// Chat state for the signed-in user: chat list, messages, ticks, typing and
 /// the outbox of messages not yet confirmed by the server.
@@ -74,6 +75,7 @@ class ChatStore extends ChangeNotifier {
     if (_conversations.isEmpty) {
       _conversations = List.of(snapshot.conversations);
       _sortConversations();
+      People.instance.addAll(_conversations.map((c) => c.otherUser));
     }
     final waiting = snapshot.outbox.toSet();
     snapshot.messages.forEach((conversationId, cached) {
@@ -128,6 +130,7 @@ class ChatStore extends ChangeNotifier {
     try {
       _conversations = await api.conversations();
       _sortConversations();
+      People.instance.addAll(_conversations.map((c) => c.otherUser));
       lastError = null;
     } catch (e) {
       lastError = 'Could not load chats';

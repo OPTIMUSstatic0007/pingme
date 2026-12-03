@@ -1,16 +1,23 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import 'avatar_images.dart';
 
 import 'theme.dart';
 
-/// Round avatar with the person's initials on a colour picked from their name.
-class Avatar extends StatelessWidget {
-  const Avatar({super.key, required this.name, this.size = 48, this.online = false});
+/// Round avatar: the profile photo when there is one, else the person's
+/// initials on a colour picked from their name.
+class Avatar extends StatefulWidget {
+  const Avatar({super.key, required this.name, this.size = 48, this.online = false, this.imageUrl});
 
   final String name;
   final double size;
 
   /// Small green dot in the corner.
   final bool online;
+
+  /// Server path of the profile photo (PingMeUser.avatarUrl).
+  final String? imageUrl;
 
   static String initials(String name) {
     final parts = name.trim().split(RegExp(r'[\s._-]+')).where((p) => p.isNotEmpty).toList();
@@ -21,29 +28,69 @@ class Avatar extends StatelessWidget {
   }
 
   @override
+  State<Avatar> createState() => _AvatarState();
+}
+
+class _AvatarState extends State<Avatar> {
+  Uint8List? _photo;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPhoto();
+  }
+
+  @override
+  void didUpdateWidget(Avatar old) {
+    super.didUpdateWidget(old);
+    if (old.imageUrl != widget.imageUrl) _loadPhoto();
+  }
+
+  void _loadPhoto() {
+    final url = widget.imageUrl;
+    _photo = url == null ? null : AvatarImages.instance.cached(url);
+    if (url == null || _photo != null) return;
+    AvatarImages.instance.load(url).then((bytes) {
+      if (mounted && bytes != null && widget.imageUrl == url) setState(() => _photo = bytes);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final key = name.trim().toLowerCase();
+    final size = widget.size;
+    final key = widget.name.trim().toLowerCase();
     final hash = key.codeUnits.fold<int>(0, (h, c) => (h * 31 + c) & 0x7fffffff);
     final (a, b) = Brand.avatarPairs[hash % Brand.avatarPairs.length];
-    final circle = Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [a, b]),
-      ),
-      child: Text(
-        initials(name),
-        style: TextStyle(
-          color: Colors.white,
-          fontWeight: FontWeight.w700,
-          fontSize: size * 0.36,
-          letterSpacing: 0.5,
-        ),
-      ),
-    );
-    if (!online) return ExcludeSemantics(child: circle);
+    final Widget circle = _photo != null
+        ? ClipOval(
+            child: Image.memory(
+              _photo!,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, __, ___) => SizedBox(width: size, height: size),
+            ),
+          )
+        : Container(
+            width: size,
+            height: size,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [a, b]),
+            ),
+            child: Text(
+              Avatar.initials(widget.name),
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: size * 0.36,
+                letterSpacing: 0.5,
+              ),
+            ),
+          );
+    if (!widget.online) return ExcludeSemantics(child: circle);
     final dot = size * 0.28;
     return ExcludeSemantics(
       child: SizedBox(

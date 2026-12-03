@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show Uint8List;
 import 'package:google_sign_in/google_sign_in.dart';
 
 import '../../core/app_config.dart';
@@ -9,17 +10,36 @@ import 'token_storage.dart';
 
 /// The signed-in PingMe account.
 class PingMeUser {
-  PingMeUser({required this.id, required this.username, this.displayName});
+  PingMeUser({required this.id, required this.username, this.displayName, this.about, this.avatarUrl});
 
   factory PingMeUser.fromJson(Map<String, dynamic> json) => PingMeUser(
         id: json['id'] as String,
         username: json['username'] as String,
         displayName: json['display_name'] as String?,
+        about: json['about'] as String?,
+        avatarUrl: json['avatar_url'] as String?,
       );
 
   final String id;
   final String username;
   final String? displayName;
+
+  /// Short status line ("Available").
+  final String? about;
+
+  /// Server path of the profile photo (changes when the photo does), or null.
+  final String? avatarUrl;
+
+  /// What to show as the person's name.
+  String get name => displayName ?? username;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'username': username,
+        'display_name': displayName,
+        'about': about,
+        'avatar_url': avatarUrl,
+      };
 }
 
 /// Sign-in result shown to the user when something goes wrong.
@@ -135,13 +155,51 @@ class AuthService extends ChangeNotifier {
   }
 
   /// POST with the signed-in user's token (refreshes once on 401).
-  Future<dynamic> authorizedPost(String path, {Object? body}) async {
+  Future<dynamic> authorizedPost(String path, {Object? body}) =>
+      _authorized((token) => _api.post(path, body: body, token: token));
+
+  /// Raw bytes (e.g. a profile photo), with the signed-in user's token.
+  Future<Uint8List> authorizedBytes(String path) => _authorized((token) => _api.getBytes(path, token: token));
+
+  Future<T> _authorized<T>(Future<T> Function(String? token) request) async {
     try {
-      return await _api.post(path, body: body, token: await _storage.accessToken);
+      return await request(await _storage.accessToken);
     } on ApiException catch (e) {
       if (e.statusCode != 401) rethrow;
-      return _api.post(path, body: body, token: await _refresh());
+      return request(await _refresh());
     }
+  }
+
+  // --- your profile ---------------------------------------------------------
+
+  /// Change name, about line or username. Only the given fields change;
+  /// an empty about clears it.
+  Future<void> updateProfile({String? displayName, String? about, String? username}) async {
+    final body = {
+      if (displayName != null) 'display_name': displayName,
+      if (about != null) 'about': about,
+      if (username != null) 'username': username,
+    };
+    if (body.isEmpty) return;
+    final me = await _call(() => _authorized((t) => _api.patch('/users/me', body: body, token: t)));
+    await _setUser(PingMeUser.fromJson(me as Map<String, dynamic>));
+  }
+
+  /// Upload a new profile photo (JPEG/PNG bytes).
+  Future<void> setAvatar(Uint8List photo) async {
+    final me = await _call(() => _authorized((t) => _api.putBytes('/users/me/avatar', photo, token: t)));
+    await _setUser(PingMeUser.fromJson(me as Map<String, dynamic>));
+  }
+
+  Future<void> removeAvatar() async {
+    final me = await _call(() => _authorized((t) => _api.delete('/users/me/avatar', token: t)));
+    await _setUser(PingMeUser.fromJson(me as Map<String, dynamic>));
+  }
+
+  Future<void> _setUser(PingMeUser user) async {
+    _user = user;
+    await _storage.saveUser(jsonEncode(user.toJson()));
+    notifyListeners();
   }
 
   /// Turn a username into the user's ID (for calling them).
@@ -191,13 +249,7 @@ class AuthService extends ChangeNotifier {
 
   Future<void> _loadMe() async {
     final me = await authorizedGet('/users/me') as Map<String, dynamic>;
-    _user = PingMeUser.fromJson(me);
-    await _storage.saveUser(jsonEncode({
-      'id': _user!.id,
-      'username': _user!.username,
-      'display_name': _user!.displayName,
-    }));
-    notifyListeners();
+    await _setUser(PingMeUser.fromJson(me));
   }
 
   /// Turn API and network errors into a message for the user.
