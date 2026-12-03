@@ -95,6 +95,7 @@ def test_answered_call_is_relayed_and_recorded(client):
         invite = ws_b.receive_json()
         assert invite["type"] == "call" and invite["from"] == alice["id"]
         assert "call_id" in invite["payload"]
+        assert invite["payload"]["caller_name"] == alice["username"]
 
         send(ws_b, alice, "accept")
         assert ws_a.receive_json()["type"] == "accept"

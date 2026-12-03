@@ -133,6 +133,7 @@ def test_offline_callee_is_woken_by_push_and_gets_the_call_on_connect(client, fa
             invite = ws_b.receive_json()
             assert invite["type"] == "call" and invite["from"] == alice["id"]
             assert invite["payload"]["call_id"] == data["call_id"]
+            assert invite["payload"]["caller_name"] == alice["username"]
 
             ws_b.send_json({"to": alice["id"], "type": "accept", "payload": {}})
             assert ws_a.receive_json()["type"] == "accept"

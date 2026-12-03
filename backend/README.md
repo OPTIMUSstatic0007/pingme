@@ -133,7 +133,7 @@ A message object has `id`, `conversation_id`, `sender_id`, `content`, `client_id
 
 The server tracks every call (`app/websocket/call_tracker.py`) and writes it to the `calls` table.
 
-1. Caller sends `call`. The callee receives it with `payload.call_id` added. Send `{"video": true}` in the payload for a video call.
+1. Caller sends `call`. The callee receives it with `payload.call_id` and `payload.caller_name` added. Send `{"video": true}` in the payload for a video call.
 2. Callee sends `accept` or `reject`; caller can `cancel` while it rings.
 3. `offer`, `answer` and `ice-candidate` are **only relayed between two people in the same call**. Anything else is dropped. An ICE restart is just a new `offer` during the call.
 4. Either side sends `hangup`.

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../services/call/call_controller.dart';
 import '../services/chat/chat_models.dart';
 import '../services/chat/chat_store.dart';
 import '../services/realtime/realtime_service.dart';
@@ -15,11 +16,13 @@ class ChatScreen extends StatefulWidget {
     required this.conversationId,
     required this.store,
     required this.realtime,
+    required this.calls,
   });
 
   final String conversationId;
   final ChatStore store;
   final RealtimeService realtime;
+  final CallController calls;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -110,6 +113,16 @@ class _ChatScreenState extends State<ChatScreen> {
                   Text('@${chat.otherUser.username}', style: theme.textTheme.bodySmall),
               ],
             ),
+            actions: [
+              if (chat != null)
+                IconButton(
+                  tooltip: 'Call ${chat.title}',
+                  icon: const Icon(Icons.call),
+                  onPressed: () => widget.calls.start(
+                    CallPeer(id: chat.otherUser.id, name: chat.title),
+                  ),
+                ),
+            ],
           ),
           body: Column(
             children: [

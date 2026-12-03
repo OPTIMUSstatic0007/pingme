@@ -4,7 +4,7 @@ PingMe is an app-to-app calling and messaging app. The core use case: a person w
 
 **Budget rule for V1: zero spend.** Everything in V1 runs on free tiers or on our own server. Anything that needs paid storage or paid accounts moves to V2.
 
-_Last updated: 3 Dec 2026 (push on the phone)_
+_Last updated: 3 Dec 2026 (call screens)_
 
 ---
 
@@ -91,9 +91,9 @@ Server side (done):
 - [x] Database connections time out after 10 s instead of hanging
 
 App side (after Sprint 7.3 is committed, it touches the same files):
-- [ ] Sprint 7.3 complete: mute, speaker, timer, end call
-- [ ] Fetch `/calls/ice-servers` before each call instead of the hardcoded STUN list
-- [ ] Show the server's reasons (busy, no answer, offline) to the user
+- [x] Sprint 7.3 complete: mute, speaker, timer, end call
+- [x] Fetch `/calls/ice-servers` before each call instead of the hardcoded STUN list
+- [x] Show the server's reasons (busy, no answer, offline, declined) to the user
 - [ ] ICE restart when Wi-Fi switches or drops mid-call
 - [ ] Video calls (camera track, toggle, front/back switch); send `{"video": true}` in the call invite
 - [ ] Low-data mode (Opus at lower bitrate)
@@ -156,8 +156,8 @@ Later:
 - [x] Chat list (last message, time, unread badge, newest first) and chat screen (bubbles, ticks, typing, older messages on scroll)
 - [x] Start a chat by username
 - [ ] Contact list
-- [ ] Call screens: outgoing, incoming, in-call
-- [ ] Call history screen
+- [x] Call screens: outgoing, incoming, in-call, ended (with the reason); call from a chat
+- [x] Call history screen with call back
 - [ ] Profile and settings (name, avatar initials, privacy, notifications)
 - [ ] Block and report user
 - [ ] Dark / light theme

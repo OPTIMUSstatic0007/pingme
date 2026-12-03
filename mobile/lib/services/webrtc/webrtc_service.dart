@@ -172,7 +172,7 @@ class WebRTCService {
   /// Must be called **after** [initialize] so that [_localStream] is available.
   ///
   /// Throws if the local stream has not been initialized.
-  Future<void> initializePeerConnection() async {
+  Future<void> initializePeerConnection({Map<String, dynamic>? configuration}) async {
     if (_localStream == null) {
       throw StateError(
         '[WebRTCService] Cannot create PeerConnection — '
@@ -182,7 +182,8 @@ class WebRTCService {
 
     try {
       // 1. Create the PeerConnection with STUN configuration.
-      _peerConnection = await createPeerConnection(_iceServers);
+      // Server-provided STUN/TURN when available, else the built-in STUN.
+      _peerConnection = await createPeerConnection(configuration ?? _iceServers);
       print('[WebRTCService] PeerConnection created.');
 
       // 2. Add every audio track from the local stream.
