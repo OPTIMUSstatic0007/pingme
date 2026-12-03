@@ -24,8 +24,24 @@ class RealtimeService extends ChangeNotifier {
   final AuthService auth;
   final SignalingService signaling;
 
-  /// Call signaling messages (everything that is not chat).
-  Future<void> Function(Map<String, dynamic> message)? callHandler;
+  /// Call signaling messages (everything that is not chat). Messages that
+  /// arrive while nobody listens (e.g. the waiting call handed over right
+  /// after connecting, before the call screen opened) are held for 60 s and
+  /// replayed when a handler is set.
+  Future<void> Function(Map<String, dynamic> message)? get callHandler => _callHandler;
+  set callHandler(Future<void> Function(Map<String, dynamic> message)? handler) {
+    _callHandler = handler;
+    if (handler == null) return;
+    final cutoff = DateTime.now().subtract(const Duration(seconds: 60));
+    final held = _heldCallMessages.where((m) => m.$1.isAfter(cutoff)).map((m) => m.$2).toList();
+    _heldCallMessages.clear();
+    for (final message in held) {
+      handler(message);
+    }
+  }
+
+  Future<void> Function(Map<String, dynamic> message)? _callHandler;
+  final List<(DateTime, Map<String, dynamic>)> _heldCallMessages = [];
 
   /// `chat.*` events.
   void Function(Map<String, dynamic> event)? chatHandler;
@@ -38,7 +54,7 @@ class RealtimeService extends ChangeNotifier {
   bool get isConnected => _status == RealtimeStatus.connected;
 
   bool _running = false;
-  bool _connecting = false;
+  Future<void>? _connecting;
   int _attempt = 0;
   Timer? _retry;
 
@@ -55,18 +71,22 @@ class RealtimeService extends ChangeNotifier {
     _setStatus(RealtimeStatus.offline);
   }
 
-  /// Connect now if not connected (used by the call test screen).
+  /// Connect now if not connected, waiting for an attempt already under way
+  /// (used by the call screen, which may open while the app is connecting).
   Future<void> ensureConnected() async {
-    if (!_running) start();
+    if (!_running) _running = true;
     if (!isConnected) await _connect();
   }
 
   /// Send a frame; false when offline (the caller keeps it queued).
   bool sendFrame(Map<String, dynamic> frame) => isConnected && signaling.sendRaw(frame);
 
-  Future<void> _connect() async {
-    if (_connecting || signaling.isConnected || !_running) return;
-    _connecting = true;
+  Future<void> _connect() {
+    if (signaling.isConnected || !_running) return Future.value();
+    return _connecting ??= _attemptConnect().whenComplete(() => _connecting = null);
+  }
+
+  Future<void> _attemptConnect() async {
     _retry?.cancel();
     _setStatus(RealtimeStatus.connecting);
     try {
@@ -88,8 +108,6 @@ class RealtimeService extends ChangeNotifier {
       debugPrint('[Realtime] connect failed: $e');
       _setStatus(RealtimeStatus.offline);
       _scheduleRetry();
-    } finally {
-      _connecting = false;
     }
   }
 
@@ -111,7 +129,12 @@ class RealtimeService extends ChangeNotifier {
     if (type is String && type.startsWith('chat.')) {
       chatHandler?.call(message);
     } else if (message['from'] != 'server') {
-      await callHandler?.call(message);
+      final handler = _callHandler;
+      if (handler != null) {
+        await handler(message);
+      } else {
+        _heldCallMessages.add((DateTime.now(), message));
+      }
     }
   }
 

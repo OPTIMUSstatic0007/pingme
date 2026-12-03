@@ -134,11 +134,15 @@ class AuthService extends ChangeNotifier {
     return PingMeUser.fromJson(json as Map<String, dynamic>);
   }
 
-  Future<void> signOut() async {
+  Future<void> signOut({String? deviceToken}) async {
     final refresh = await _storage.refreshToken;
     if (refresh != null) {
       try {
-        await _api.post('/auth/logout', body: {'refresh_token': refresh});
+        await _api.post('/auth/logout', body: {
+          'refresh_token': refresh,
+          // Stop pushes for this account on this phone.
+          if (deviceToken != null) 'device_token': deviceToken,
+        });
       } catch (_) {
         // Offline: still sign out locally.
       }
