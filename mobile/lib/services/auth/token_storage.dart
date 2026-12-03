@@ -10,6 +10,7 @@ class TokenStorage {
 
   static const _accessKey = 'pingme_access_token';
   static const _refreshKey = 'pingme_refresh_token';
+  static const _userKey = 'pingme_user';
 
   Future<void> save({required String access, required String refresh}) async {
     await _storage.write(key: _accessKey, value: access);
@@ -19,7 +20,12 @@ class TokenStorage {
   Future<String?> get accessToken => _storage.read(key: _accessKey);
   Future<String?> get refreshToken => _storage.read(key: _refreshKey);
 
+  /// The signed-in profile as JSON, so the app can open offline.
+  Future<void> saveUser(String json) => _storage.write(key: _userKey, value: json);
+  Future<String?> get user => _storage.read(key: _userKey);
+
   Future<void> clear() async {
+    await _storage.delete(key: _userKey);
     await _storage.delete(key: _accessKey);
     await _storage.delete(key: _refreshKey);
   }

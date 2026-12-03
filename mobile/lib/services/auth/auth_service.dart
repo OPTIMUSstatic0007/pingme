@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
@@ -55,7 +57,21 @@ class AuthService extends ChangeNotifier {
       await _storage.clear();
       return false;
     } catch (_) {
-      // Offline or storage unavailable: show the login screen.
+      // Server unreachable (offline): open with the saved profile and let
+      // the connection catch up later. A revoked session still signs out
+      // as soon as the server can say so.
+      return _restoreOffline();
+    }
+  }
+
+  Future<bool> _restoreOffline() async {
+    try {
+      final saved = await _storage.user;
+      if (saved == null) return false;
+      _user = PingMeUser.fromJson(jsonDecode(saved) as Map<String, dynamic>);
+      notifyListeners();
+      return true;
+    } catch (_) {
       return false;
     }
   }
@@ -174,8 +190,13 @@ class AuthService extends ChangeNotifier {
       );
 
   Future<void> _loadMe() async {
-    final me = await authorizedGet('/users/me');
-    _user = PingMeUser.fromJson(me as Map<String, dynamic>);
+    final me = await authorizedGet('/users/me') as Map<String, dynamic>;
+    _user = PingMeUser.fromJson(me);
+    await _storage.saveUser(jsonEncode({
+      'id': _user!.id,
+      'username': _user!.username,
+      'display_name': _user!.displayName,
+    }));
     notifyListeners();
   }
 

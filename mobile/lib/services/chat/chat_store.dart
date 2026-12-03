@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import 'chat_api.dart';
+import 'chat_cache.dart';
 import 'chat_models.dart';
 
 /// Chat state for the signed-in user: chat list, messages, ticks, typing and
@@ -18,13 +19,21 @@ class ChatStore extends ChangeNotifier {
     required this.myId,
     required bool Function(Map<String, dynamic> frame) sendFrame,
     Random? random,
+    ChatCache? cache,
+    this.saveDelay = const Duration(milliseconds: 500),
   })  : _sendFrame = sendFrame,
-        _random = random ?? Random.secure();
+        _random = random ?? Random.secure(),
+        _cache = cache;
 
   final ChatApi api;
   final String myId;
   final bool Function(Map<String, dynamic> frame) _sendFrame;
   final Random _random;
+
+  /// On-phone copy of chats and the outbox (survives app restarts).
+  ChatCache? _cache;
+  final Duration saveDelay;
+  Timer? _saveTimer;
 
   static const pageSize = 50;
   static const _typingTimeout = Duration(seconds: 6);
@@ -51,6 +60,66 @@ class ChatStore extends ChangeNotifier {
   ConversationSummary? conversation(String id) =>
       _conversations.where((c) => c.id == id).firstOrNull;
 
+  // --- on-phone cache --------------------------------------------------------
+
+  void attachCache(ChatCache cache) => _cache = cache;
+
+  /// Show what the phone saved last time, before the network answers.
+  Future<void> restore() async {
+    final cache = _cache;
+    if (cache == null) return;
+    final snapshot = await cache.load();
+    if (snapshot.isEmpty) return;
+
+    if (_conversations.isEmpty) {
+      _conversations = List.of(snapshot.conversations);
+      _sortConversations();
+    }
+    final waiting = snapshot.outbox.toSet();
+    snapshot.messages.forEach((conversationId, cached) {
+      final list = _messages[conversationId] ??= [];
+      final known = list.map((m) => m.clientId).toSet();
+      for (final m in cached) {
+        if (known.contains(m.clientId)) continue;
+        list.add(m);
+        if (m.id != null) _seenIds.add(m.id!);
+        if (m.id == null && !m.failed && waiting.contains(m.clientId)) _outbox.add(m);
+      }
+      list.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    });
+    super.notifyListeners();
+  }
+
+  /// Save now (e.g. when the app goes to the background).
+  Future<void> saveNow() async {
+    _saveTimer?.cancel();
+    final cache = _cache;
+    if (cache == null) return;
+    try {
+      await cache.save(ChatSnapshot(
+        conversations: List.of(_conversations),
+        messages: {for (final e in _messages.entries) e.key: List.of(e.value)},
+        outbox: [for (final m in _outbox) m.clientId],
+      ));
+    } catch (e) {
+      debugPrint('[ChatStore] cache save failed: $e');
+    }
+  }
+
+  /// Forget everything stored on the phone (sign out).
+  Future<void> clearCache() async {
+    _saveTimer?.cancel();
+    await _cache?.clear();
+  }
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    if (_cache == null) return;
+    _saveTimer?.cancel();
+    _saveTimer = Timer(saveDelay, saveNow);
+  }
+
   // --- loading ---------------------------------------------------------------
 
   Future<void> loadConversations() async {
@@ -71,14 +140,18 @@ class ChatStore extends ChangeNotifier {
 
   Future<void> open(String conversationId) async {
     _openConversation = conversationId;
-    if (!_messages.containsKey(conversationId)) {
-      try {
-        final page = await api.messages(conversationId, limit: pageSize);
-        _mergeMessages(conversationId, page);
-        _hasMore[conversationId] = page.length == pageSize;
-      } catch (e) {
-        debugPrint('[ChatStore] open: $e');
-      }
+    final hadCached = _messages[conversationId]?.isNotEmpty ?? false;
+    if (hadCached) {
+      _markRead(conversationId);
+      notifyListeners(); // show the saved messages right away
+    }
+    try {
+      // Always refresh the newest page; saved messages may be out of date.
+      final page = await api.messages(conversationId, limit: pageSize);
+      _mergeMessages(conversationId, page);
+      if (!hadCached) _hasMore[conversationId] = page.length == pageSize;
+    } catch (e) {
+      debugPrint('[ChatStore] open (offline?): $e');
     }
     _markRead(conversationId);
     notifyListeners();
@@ -303,8 +376,18 @@ class ChatStore extends ChangeNotifier {
 
   void _mergeMessages(String conversationId, List<ChatMessage> page) {
     final list = _messages[conversationId] ??= [];
-    final known = list.map((m) => m.id).whereType<String>().toSet();
-    list.addAll(page.where((m) => !known.contains(m.id)));
+    final byId = {for (final m in list) if (m.id != null) m.id!: m};
+    for (final fresh in page) {
+      final mine = byId[fresh.id];
+      if (mine == null) {
+        list.add(fresh);
+      } else {
+        // The server's ticks are newer than the saved copy.
+        mine
+          ..deliveredAt = fresh.deliveredAt ?? mine.deliveredAt
+          ..readAt = fresh.readAt ?? mine.readAt;
+      }
+    }
     _seenIds.addAll(page.map((m) => m.id).whereType<String>());
     list.sort((a, b) => a.createdAt.compareTo(b.createdAt));
   }
@@ -328,6 +411,8 @@ class ChatStore extends ChangeNotifier {
     for (final t in _typing.values) {
       t.cancel();
     }
+    if (_saveTimer?.isActive ?? false) saveNow();
+    _saveTimer?.cancel();
     super.dispose();
   }
 }
