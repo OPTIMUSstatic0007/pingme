@@ -1,4 +1,7 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'core/app_config.dart';
@@ -9,11 +12,24 @@ import 'screens/login_screen.dart';
 import 'services/auth/auth_service.dart';
 import 'services/chat/chat_api.dart';
 import 'services/chat/chat_store.dart';
+import 'services/push/push_service.dart';
 import 'services/realtime/realtime_service.dart';
 import 'services/signaling/signaling_service.dart';
 import 'services/webrtc/webrtc_service.dart';
 
-void main() {
+final navigatorKey = GlobalKey<NavigatorState>();
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    // Needs android/app/google-services.json; without it the app runs with
+    // push turned off.
+    await Firebase.initializeApp();
+    FirebaseMessaging.onBackgroundMessage(firebaseBackgroundHandler);
+    await FlutterCallkitIncoming.onBackgroundMessage(callkitBackgroundHandler);
+  } catch (e) {
+    debugPrint('[main] Firebase not configured, push off: $e');
+  }
   runApp(const PingMeApp());
 }
 
@@ -24,6 +40,7 @@ class PingMeApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'PingMe',
+      navigatorKey: navigatorKey,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorSchemeSeed: const Color(0xFF6366F1),
@@ -101,6 +118,7 @@ class _SignedInShellState extends State<SignedInShell> {
     myId: widget.auth.user!.id,
     sendFrame: _realtime.sendFrame,
   );
+  PushService? _push;
 
   @override
   void initState() {
@@ -109,18 +127,46 @@ class _SignedInShellState extends State<SignedInShell> {
     _realtime.onConnected = _store.flushOutbox;
     _store.loadConversations();
     _realtime.start();
+    if (widget.realtime == null && PushService.available) {
+      _push = PushService(widget.auth)..onCallAccepted = _openAcceptedCall;
+      _push!.start().catchError((Object e) => debugPrint('[Shell] push start failed: $e'));
+    }
+  }
+
+  /// Accept was tapped on the incoming-call screen: open the call screen,
+  /// which accepts the call once the server hands it over.
+  void _openAcceptedCall(String callId) {
+    navigatorKey.currentState?.push(
+      MaterialPageRoute(
+        builder: (_) => SignalingTestScreen(
+          auth: widget.auth,
+          realtime: _realtime,
+          autoAcceptCallId: callId,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _signOut() async {
+    await _realtime.stop();
+    await widget.auth.signOut(deviceToken: _push?.token);
   }
 
   @override
   void dispose() {
+    _push?.dispose();
     _realtime.dispose();
     _store.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) =>
-      ChatListScreen(auth: widget.auth, realtime: _realtime, store: _store);
+  Widget build(BuildContext context) => ChatListScreen(
+        auth: widget.auth,
+        realtime: _realtime,
+        store: _store,
+        onSignOut: _signOut,
+      );
 }
 
 // ---------------------------------------------------------------------------
@@ -134,9 +180,17 @@ class _SignedInShellState extends State<SignedInShell> {
 
 
 class SignalingTestScreen extends StatefulWidget {
-  const SignalingTestScreen({super.key, required this.auth, required this.realtime});
+  const SignalingTestScreen({
+    super.key,
+    required this.auth,
+    required this.realtime,
+    this.autoAcceptCallId,
+  });
 
   final AuthService auth;
+
+  /// Set when the call was accepted on the phone's incoming-call screen.
+  final String? autoAcceptCallId;
 
   /// The app's shared connection (chat and calls use the same one).
   final RealtimeService realtime;
@@ -176,6 +230,20 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   String? get _peerId => _remoteCallerId ?? _targetUserId;
 
   PingMeUser get _me => widget.auth.user!;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoAcceptCallId != null) _prepareAcceptedCall();
+  }
+
+  /// Get mic + connection ready; the server then hands over the waiting
+  /// call and [_handleSignalingMessage] accepts it.
+  Future<void> _prepareAcceptedCall() async {
+    _addLog('▶ Call accepted on the lock screen, connecting…');
+    await _initialize();
+    await _connectSignaling();
+  }
 
   // ---------------------------------------------------------------------------
   // Step 1 — Initialize mic + PeerConnection
@@ -351,6 +419,7 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   /// Centralised cleanup avoids duplicated reset logic across accept, reject,
   /// cancel, and error paths.
   void _resetCallState() {
+    PushService.endCallUi(); // close the phone's incoming-call screen, if any
     if (!mounted) return;
     setState(() {
       _callState = CallState.idle;
@@ -487,6 +556,7 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   /// (so the remote peer is notified). Set to `false` when responding to an
   /// incoming `hangup` message (no need to echo it back).
   Future<void> _endCall({required bool sendHangup}) async {
+    PushService.endCallUi();
     print('[main] _endCall() — sendHangup=$sendHangup');
     _addLog('▶ Ending call…');
 
@@ -662,7 +732,14 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
     // -----------------------------------------------------------------------
     // Sprint 7.1 — Call invitation messages
     // -----------------------------------------------------------------------
-    else if (type == 'call') {
+    else if (type == 'call' &&
+        widget.autoAcceptCallId != null &&
+        payload['call_id'] == widget.autoAcceptCallId) {
+      _remoteCallerId = from;
+      _addLog('← Waiting call from "$from" (accepted on the lock screen)');
+      setState(() => _callState = CallState.incoming);
+      await _acceptCall();
+    } else if (type == 'call') {
       print('[main] Received CALL from "$from"');
       _addLog('← Call invitation from "$from"');
 

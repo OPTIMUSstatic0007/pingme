@@ -188,6 +188,17 @@ class CallTracker:
         # Relay even without a tracked call so both apps can clean up.
         return True
 
+    async def decline(self, callee: str, call_id: str) -> bool:
+        """Callee declined from the phone's incoming-call screen (app not connected)."""
+        call = self.call_of(callee)
+        if call is None or str(call.id) != call_id:
+            return False
+        if call.callee != callee or call.state != RINGING:
+            return False
+        await self._finish(call, CallStatus.REJECTED, reason="declined")
+        await self._notify(call.caller, callee, "reject", "declined", call.id)
+        return True
+
     # --- connection and timer events ------------------------------------------
 
     async def on_connect(self, user_id: str) -> None:

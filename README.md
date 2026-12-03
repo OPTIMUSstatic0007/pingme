@@ -58,7 +58,9 @@ The server address is set at build time, so nothing in the code changes when you
 
 The app opens on a login screen: **Continue with Google**. Debug builds also show a developer email/password login, handy on emulators without a Google account. After signing in you land on your **chats**: start one with "New chat" and a username. Messages show sent / delivered / read ticks and "typing…". Messages typed while offline wait (clock icon) and send when the connection is back. The call test screen is in the ⋮ menu; chat and calls share one connection to the server.
 
-Google sign-in needs `mobile/android/app/google-services.json` (git-ignored; keep a copy outside the repo) and `GOOGLE_CLIENT_IDS` in `backend/.env`. See [backend/README.md](backend/README.md#google-sign-in).
+**Push notifications:** when the app is closed, an incoming call rings with Android's full-screen call screen (Accept / Decline work from the lock screen), an unanswered or cancelled call leaves a missed-call notice, and new messages show "New message from …" (never the text). The phone registers its push token after sign-in and removes it on sign-out. Without `google-services.json` the app still runs, with push off.
+
+Google sign-in and push need `mobile/android/app/google-services.json` (git-ignored; keep a copy outside the repo) and `GOOGLE_CLIENT_IDS` in `backend/.env`. See [backend/README.md](backend/README.md#google-sign-in).
 
 ## Tests
 

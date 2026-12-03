@@ -4,7 +4,7 @@ PingMe is an app-to-app calling and messaging app. The core use case: a person w
 
 **Budget rule for V1: zero spend.** Everything in V1 runs on free tiers or on our own server. Anything that needs paid storage or paid accounts moves to V2.
 
-_Last updated: 3 Dec 2026 (chat screens)_
+_Last updated: 3 Dec 2026 (push on the phone)_
 
 ---
 
@@ -114,12 +114,16 @@ Server side (done):
 - [x] Dead tokens deleted automatically; caller told `unavailable` at once if no phone accepts the push
 - [x] Verified against the real Firebase project
 
-App side (next):
-- [ ] `firebase_core` + `firebase_messaging`; register the token with `/devices/`
-- [ ] `flutter_callkit_incoming` for a full-screen native incoming-call screen on a locked phone
-- [ ] Handle `call_ended` (stop ringing, missed-call notification)
+App side (done):
+- [x] `firebase_core` + `firebase_messaging`; token registered with `/devices/` after sign-in and on refresh; removed on sign-out
+- [x] `flutter_callkit_incoming`: Android's full-screen incoming-call screen, also when the app is killed
+- [x] Accept opens the app, which connects and accepts the waiting call
+- [x] Decline from the lock screen reaches the caller at once (`POST /calls/{id}/decline`), also when the app is killed
+- [x] `call_ended` stops the ringing and leaves a missed-call notice
+- [x] Message notifications ("New message from …", no text)
+- [x] Verified with real Firebase pushes on the Pixel_8 emulator
 - [ ] Handle Android battery optimisation (prompt the user to exempt PingMe)
-- [ ] Needs login in the app first (pushes go to real accounts, not the test IDs `user1`/`user2`)
+- [ ] Release build: register the release signing SHA-1 in Firebase
 
 iOS is **V2**: it needs Apple PushKit/CallKit and an Apple Developer account ($99/year).
 

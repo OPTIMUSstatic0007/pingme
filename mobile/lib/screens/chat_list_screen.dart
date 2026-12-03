@@ -16,11 +16,15 @@ class ChatListScreen extends StatelessWidget {
     required this.auth,
     required this.realtime,
     required this.store,
+    this.onSignOut,
   });
 
   final AuthService auth;
   final RealtimeService realtime;
   final ChatStore store;
+
+  /// Signs out (and unregisters this phone from pushes).
+  final Future<void> Function()? onSignOut;
 
   Future<void> _newChat(BuildContext context) async {
     final username = await showDialog<String>(
@@ -68,8 +72,12 @@ class ChatListScreen extends StatelessWidget {
                   ),
                 );
               } else if (value == 'signout') {
-                await realtime.stop();
-                await auth.signOut();
+                if (onSignOut != null) {
+                  await onSignOut!();
+                } else {
+                  await realtime.stop();
+                  await auth.signOut();
+                }
               }
             },
             itemBuilder: (_) => [

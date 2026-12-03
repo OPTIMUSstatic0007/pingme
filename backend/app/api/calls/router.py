@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import List
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_current_user
@@ -27,6 +27,16 @@ router = APIRouter(
 async def ice_servers(current_user: User = Depends(get_current_user)):
     """STUN/TURN servers for RTCPeerConnection. Fetch before each call."""
     return build_ice_servers(str(current_user.id))
+
+
+@router.post("/{call_id}/decline", status_code=status.HTTP_204_NO_CONTENT)
+async def decline_call(call_id: str, current_user: User = Depends(get_current_user)):
+    """Decline a ringing call from the lock-screen call UI, without a /ws connection.
+    The caller gets "reject" with reason "declined" straight away."""
+    from app.websocket.router import call_tracker
+
+    if not await call_tracker.decline(str(current_user.id), call_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such ringing call")
 
 
 @router.get("/history", response_model=List[CallHistoryItem])
