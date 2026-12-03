@@ -1,3 +1,13 @@
+"""
+Debug proxy: logs every WebSocket frame between a client and the server.
+
+Usage:
+    python backend/scripts/ws_proxy.py
+
+Point the app at ws://<host>:8001; frames are forwarded to localhost:8000.
+Requires: pip install websockets
+"""
+
 import asyncio
 import websockets
 

@@ -30,7 +30,9 @@ class ConversationService:
         )
         return await self.conversation_repository.create(conversation)
 
-    async def get_conversation(self, conversation_id: UUID | str, user_id: UUID | str) -> Conversation:
+    async def get_conversation(
+        self, conversation_id: UUID | str, user_id: UUID | str
+    ) -> Conversation:
         conversation = await self.conversation_repository.get_by_id(conversation_id)
         if not conversation:
             raise ValueError("Conversation not found")
