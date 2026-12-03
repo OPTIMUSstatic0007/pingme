@@ -37,11 +37,11 @@ run.py            development server
 | GET | `/users/lookup?username=` | yes | Find someone by exact username (id, username, display name; never email) |
 | PATCH | `/users/me` | yes | Change `username` (409 if taken) or `display_name` |
 | POST | `/conversations/` | yes | Start (or reuse) a 1-to-1 conversation |
-| GET | `/conversations/` | yes | List my conversations |
+| GET | `/conversations/` | yes | Chat list: newest activity first, with `other_user`, `last_message`, `unread_count` |
 | GET | `/conversations/{id}` | yes | One conversation (participants only) |
-| POST | `/messages/` | yes | Send a message |
-| GET | `/messages/{conversation_id}` | yes | Messages in a conversation |
-| PATCH | `/messages/{id}/read` | yes | Mark read (recipient only) |
+| POST | `/messages/` | yes | Send a message (optional `client_id` makes retries safe). Prefer `chat.send` on `/ws` |
+| GET | `/messages/{conversation_id}` | yes | Newest page (`limit`, default 50); older pages with `before=<message id>` |
+| PATCH | `/messages/{id}/read` | yes | Mark read up to this message (recipient only); the sender is told live |
 | GET | `/calls/ice-servers` | yes | STUN/TURN servers for `RTCPeerConnection` (fetch before each call) |
 | GET | `/calls/history` | yes | My calls, newest first (`limit`, `before` for paging) |
 | POST | `/devices/` | yes | Save this phone's Firebase push token (`{"token", "platform"}`) |
@@ -98,6 +98,35 @@ Server to recipient (`from` is always the sender's authenticated ID):
 ```
 
 Types: `offer`, `answer`, `ice-candidate`, `call`, `accept`, `reject`, `cancel`, `hangup`, `call-start`, `call-end`.
+
+## Real-time chat
+
+Chat runs on the same `/ws` connection as calls (signed-in accounts only). Every message is saved first, then delivered.
+
+Phone → server:
+
+| Frame | Payload | Meaning |
+|---|---|---|
+| `chat.send` | `conversation_id`, `client_id` (made by the phone, 1-64 chars), `content` | Send. Re-sending the same `client_id` never creates a duplicate |
+| `chat.delivered` | `message_ids` (up to 500) | "These messages are on my phone" |
+| `chat.read` | `conversation_id`, `up_to_message_id` | "I have read everything up to here" |
+| `chat.typing` | `conversation_id`, `typing` (true/false) | Typing indicator (not stored) |
+
+Server → phone:
+
+| Event | To | Payload | Tick |
+|---|---|---|---|
+| `chat.sent` | sender | `client_id`, `message` | one tick (saved) |
+| `chat.message` | recipient (`from` = sender) | `message` | |
+| `chat.delivered` | sender | `conversation_id`, `message_ids` | two ticks |
+| `chat.read` | sender | `conversation_id`, `up_to_message_id`, `read_at` | read |
+| `chat.typing` | recipient (`from` = typist) | `conversation_id`, `typing` | |
+| `chat.error` | sender | `detail`, `client_id` if known | |
+
+A message object has `id`, `conversation_id`, `sender_id`, `content`, `client_id`, `created_at`, `delivered_at`, `read_at`.
+
+- If the recipient is offline, they get a `new_message` push (without the text). When their app connects, every message not yet marked delivered is sent to it as `chat.message`, oldest first. The app answers with `chat.delivered`, so nothing is sent twice.
+- `chat.send` shares the 60 messages/minute limit with `POST /messages`.
 
 ## How the server follows a call
 
