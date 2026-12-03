@@ -152,12 +152,56 @@ void main() {
     expect(call.peer?.name, 'carol');
   });
 
-  test('connection failure ends the call', () async {
+  test('connection failure before audio: clear reason, other phone told', () async {
     await call.start(bob);
     await call.handleMessage(msg('accept'));
     media.onFailed!();
     await Future<void>.delayed(Duration.zero);
+    expect(call.endReason, contains("Couldn't connect"));
+    expect(sentTypes().last, 'hangup');
+  });
+
+  test('connection lost during the call', () async {
+    await call.start(bob);
+    await call.handleMessage(msg('accept'));
+    media.onConnected!();
+    media.onFailed!();
+    await Future<void>.delayed(Duration.zero);
     expect(call.endReason, 'Connection lost');
+    expect(sentTypes().last, 'hangup');
+  });
+
+  test('stuck on connecting: gives up after the timeout and hangs up', () async {
+    final quick = CallController(
+      send: (to, type, payload) async => sent.add((to, type, payload)),
+      createMedia: () => media,
+      iceConfiguration: () async => null,
+      endedScreenDuration: const Duration(milliseconds: 10),
+      connectTimeout: const Duration(milliseconds: 50),
+    );
+    addTearDown(quick.dispose);
+    await quick.start(bob);
+    await quick.handleMessage(msg('accept'));
+    expect(quick.phase, CallPhase.connecting);
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    expect(quick.phase, isNot(CallPhase.connecting));
+    expect(quick.endReason, contains("Couldn't connect"));
+    expect(sentTypes().last, 'hangup');
+  });
+
+  test('connected in time: the timeout does nothing', () async {
+    final quick = CallController(
+      send: (to, type, payload) async => sent.add((to, type, payload)),
+      createMedia: () => media,
+      iceConfiguration: () async => null,
+      connectTimeout: const Duration(milliseconds: 50),
+    );
+    addTearDown(quick.dispose);
+    await quick.start(bob);
+    await quick.handleMessage(msg('accept'));
+    media.onConnected!();
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    expect(quick.phase, CallPhase.connected);
   });
 
   test('server ICE list is converted to flutter_webrtc format', () {
