@@ -50,10 +50,11 @@ python run.py
 ```bash
 cd mobile
 flutter pub get
-flutter run
+flutter run                                              # Android emulator: works as is
+flutter run --dart-define=SIGNALING_HOST=192.168.1.42    # real phone: your PC's Wi-Fi IP
 ```
 
-Set your PC's LAN IP in `mobile/lib/core/app_config.dart` (`signalingHost`) so the phone can reach the backend.
+The server address is set at build time, so nothing in the code changes when your IP does. The emulator default is `10.0.2.2` (the PC, seen from the emulator). For a real phone, pass your PC's Wi-Fi IP (`ipconfig` shows it), or save it once in a config file: see [mobile/config/README.md](mobile/config/README.md).
 
 The current call test screen connects to `/ws/<userId>` without logging in. That route is off by default. For local testing only, set `ALLOW_INSECURE_DEV_WS=true` in `backend/.env`. The secure route is `/ws` with an access token (see [backend/README.md](backend/README.md#signaling-messages)).
 

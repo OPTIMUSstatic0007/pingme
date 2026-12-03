@@ -13,10 +13,9 @@ void main() {
     expect(find.text('Connect'), findsOneWidget);
   });
 
-  test('signaling URL points at /ws/<userId>', () {
-    final url = AppConfig.signalingUrl('user1');
-
-    expect(url, startsWith('ws://'));
-    expect(url, endsWith('/ws/user1'));
+  test('signaling URL defaults to the emulator host', () {
+    // No --dart-define in tests, so the defaults apply.
+    expect(AppConfig.signalingServerUrl, 'ws://10.0.2.2:8000');
+    expect(AppConfig.signalingUrl('user1'), 'ws://10.0.2.2:8000/ws/user1');
   });
 }
