@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 
-import '../main.dart' show SignalingTestScreen;
 import '../services/auth/auth_service.dart';
+import '../services/call/call_controller.dart';
 import '../services/chat/chat_models.dart';
 import '../services/chat/chat_store.dart';
 import '../services/realtime/realtime_service.dart';
+import 'calls_screen.dart';
 import 'chat_screen.dart';
 import 'widgets/connection_banner.dart';
 import 'widgets/time_label.dart';
@@ -16,12 +17,14 @@ class ChatListScreen extends StatelessWidget {
     required this.auth,
     required this.realtime,
     required this.store,
+    required this.calls,
     this.onSignOut,
   });
 
   final AuthService auth;
   final RealtimeService realtime;
   final ChatStore store;
+  final CallController calls;
 
   /// Signs out (and unregisters this phone from pushes).
   final Future<void> Function()? onSignOut;
@@ -49,6 +52,7 @@ class ChatListScreen extends StatelessWidget {
           conversationId: conversationId,
           store: store,
           realtime: realtime,
+          calls: calls,
         ),
       ),
     );
@@ -63,15 +67,16 @@ class ChatListScreen extends StatelessWidget {
       appBar: AppBar(
         title: const Text('PingMe'),
         actions: [
+          IconButton(
+            tooltip: 'Calls',
+            icon: const Icon(Icons.call),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => CallsScreen(auth: auth, calls: calls)),
+            ),
+          ),
           PopupMenuButton<String>(
             onSelected: (value) async {
-              if (value == 'calls') {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => SignalingTestScreen(auth: auth, realtime: realtime),
-                  ),
-                );
-              } else if (value == 'signout') {
+              if (value == 'signout') {
                 if (onSignOut != null) {
                   await onSignOut!();
                 } else {
@@ -85,7 +90,6 @@ class ChatListScreen extends StatelessWidget {
                 enabled: false,
                 child: Text('Signed in as @${auth.user?.username ?? ''}'),
               ),
-              const PopupMenuItem(value: 'calls', child: Text('Call test screen')),
               const PopupMenuItem(value: 'signout', child: Text('Sign out')),
             ],
           ),

@@ -3,9 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pingme/core/app_config.dart';
 import 'package:pingme/main.dart';
+import 'package:pingme/screens/call_screen.dart';
 import 'package:pingme/screens/chat_screen.dart';
 import 'package:pingme/screens/login_screen.dart';
 import 'package:pingme/services/auth/auth_service.dart';
+import 'package:pingme/services/call/call_controller.dart';
 import 'package:pingme/services/chat/chat_api.dart';
 import 'package:pingme/services/chat/chat_models.dart';
 import 'package:pingme/services/chat/chat_store.dart';
@@ -78,7 +80,12 @@ void main() {
   testWidgets('signed in: chat list with unread badge and offline banner', (tester) async {
     final auth = FakeAuth(signedInAs: me);
     await tester.pumpWidget(MaterialApp(
-      home: SignedInShell(auth: auth, chatApi: FakeChatApi(), realtime: OfflineRealtime(auth)),
+      home: SignedInShell(
+        auth: auth,
+        chatApi: FakeChatApi(),
+        realtime: OfflineRealtime(auth),
+        createMedia: () => throw UnimplementedError(),
+      ),
     ));
     await tester.pumpAndSettle();
 
@@ -95,10 +102,20 @@ void main() {
     await store.loadConversations();
 
     await tester.pumpWidget(MaterialApp(
-      home: ChatScreen(conversationId: 'c1', store: store, realtime: OfflineRealtime(auth)),
+      home: ChatScreen(
+        conversationId: 'c1',
+        store: store,
+        realtime: OfflineRealtime(auth),
+        calls: CallController(
+          send: (_, __, ___) async {},
+          createMedia: () => throw UnimplementedError(),
+          iceConfiguration: () async => null,
+        ),
+      ),
     ));
     await tester.pumpAndSettle();
     expect(find.text('see you at 5'), findsOneWidget);
+    expect(find.byTooltip('Call Bob'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'on my way');
     await tester.tap(find.byTooltip('Send'));
@@ -107,6 +124,52 @@ void main() {
     expect(find.text('on my way'), findsOneWidget);
     expect(find.byIcon(Icons.schedule), findsOneWidget); // waiting-to-send clock
     expect(find.textContaining('1 message(s) will send'), findsOneWidget);
+  });
+
+  testWidgets('call screen: centred, incoming shows the caller with Accept/Decline', (tester) async {
+    final calls = CallController(
+      send: (_, __, ___) async {},
+      createMedia: () => throw UnimplementedError(),
+      iceConfiguration: () async => null,
+    );
+    await calls.handleMessage({
+      'type': 'call',
+      'from': 'bob-id',
+      'payload': {'call_id': 'c1', 'caller_name': 'bob'},
+    });
+    await tester.pumpWidget(MaterialApp(home: CallScreen(controller: calls)));
+
+    expect(find.text('bob'), findsOneWidget);
+    expect(find.text('Incoming PingMe call'), findsOneWidget);
+    expect(find.text('Accept'), findsOneWidget);
+    expect(find.text('Decline'), findsOneWidget);
+    final screenCentre = tester.getSize(find.byType(Scaffold)).width / 2;
+    expect(tester.getCenter(find.text('bob')).dx, closeTo(screenCentre, 1));
+  });
+
+  testWidgets('an incoming call opens the call screen from the chat list', (tester) async {
+    final auth = FakeAuth(signedInAs: me);
+    final realtime = OfflineRealtime(auth);
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigatorKey,
+      home: SignedInShell(
+        auth: auth,
+        chatApi: FakeChatApi(),
+        realtime: realtime,
+        createMedia: () => throw UnimplementedError(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await realtime.signaling.onMessage!({
+      'type': 'call',
+      'from': 'bob-id',
+      'payload': {'call_id': 'c1', 'caller_name': 'bob'},
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.text('Incoming PingMe call'), findsOneWidget);
+    expect(find.text('Accept'), findsOneWidget);
   });
 
   test('server URLs default to the emulator host', () {
