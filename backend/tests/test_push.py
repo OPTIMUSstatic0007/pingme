@@ -266,3 +266,25 @@ def test_fcm_sender_deletes_dead_tokens_and_keeps_good_ones(client):
     assert owner_of(good) == alice["id"]
     assert owner_of(flaky) == alice["id"]  # temporary error: keep it
     assert owner_of(gone) is None and owner_of(bad) is None
+
+
+def test_decline_from_the_lock_screen_tells_the_caller(client, fake_push):
+    alice, bob = new_user(client), new_user(client)
+    register_device(client, bob)
+    with online(client, alice) as (ws_a,):
+        ws_a.send_json({"to": bob["id"], "type": "call", "payload": {}})
+        assert wait_for(lambda: fake_push.of_type("incoming_call"))
+        call_id = fake_push.of_type("incoming_call")[0][1]["call_id"]
+
+        # Someone else cannot decline Bob's call.
+        assert client.post(f"/calls/{call_id}/decline", headers=alice["headers"]).status_code == 404
+
+        assert client.post(f"/calls/{call_id}/decline", headers=bob["headers"]).status_code == 204
+        notice = ws_a.receive_json()
+
+    assert notice["type"] == "reject" and notice["payload"]["reason"] == "declined"
+    [call] = client.get("/calls/history", headers=bob["headers"]).json()
+    assert call["status"] == "rejected" and call["end_reason"] == "declined"
+    # Declining again: nothing is ringing any more.
+    assert client.post(f"/calls/{call_id}/decline", headers=bob["headers"]).status_code == 404
+
