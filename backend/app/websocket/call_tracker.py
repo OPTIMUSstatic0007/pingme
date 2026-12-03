@@ -42,7 +42,7 @@ SendFn = Callable[[str, dict], Awaitable[bool]]
 IsOnlineFn = Callable[[str], bool]
 
 # Media messages are only relayed between two people in the same call.
-MEDIA_TYPES = {"offer", "answer", "ice-candidate", "call-start", "call-end"}
+MEDIA_TYPES = {"offer", "answer", "ice-candidate", "call-start", "call-end", "video-state"}
 
 RINGING = "ringing"
 ACTIVE = "active"

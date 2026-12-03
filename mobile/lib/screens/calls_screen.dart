@@ -15,7 +15,8 @@ class CallRecord {
         missed = json['missed'] as bool? ?? false,
         status = json['status'] as String,
         startedAt = DateTime.parse(json['started_at'] as String).toLocal(),
-        seconds = json['duration_seconds'] as int?;
+        seconds = json['duration_seconds'] as int?,
+        video = json['is_video'] as bool? ?? false;
 
   final String otherId;
   final String otherName;
@@ -24,6 +25,7 @@ class CallRecord {
   final String status;
   final DateTime startedAt;
   final int? seconds;
+  final bool video;
 
   String get detail {
     if (missed) return 'Missed';
@@ -117,7 +119,10 @@ class _CallsScreenState extends State<CallsScreen> {
                       record: records[i],
                       onCall: () {
                         HapticFeedback.selectionClick();
-                        widget.calls.start(CallPeer(id: records[i].otherId, name: records[i].otherName));
+                        widget.calls.start(
+                          CallPeer(id: records[i].otherId, name: records[i].otherName),
+                          video: records[i].video,
+                        );
                       },
                     ),
                   ),
@@ -166,6 +171,10 @@ class _CallTile extends StatelessWidget {
                         size: 16,
                         color: r.missed ? scheme.error : (r.seconds != null ? Brand.green : accent),
                       ),
+                      if (r.video) ...[
+                        const SizedBox(width: 4),
+                        Icon(Icons.videocam_outlined, size: 16, color: accent),
+                      ],
                       const SizedBox(width: 4),
                       Flexible(
                         child: Text(
@@ -181,8 +190,8 @@ class _CallTile extends StatelessWidget {
               ),
             ),
             IconButton.filledTonal(
-              tooltip: 'Call ${r.otherName}',
-              icon: const Icon(Icons.call_rounded),
+              tooltip: '${r.video ? 'Video call' : 'Call'} ${r.otherName}',
+              icon: Icon(r.video ? Icons.videocam_rounded : Icons.call_rounded),
               onPressed: onCall,
             ),
           ],

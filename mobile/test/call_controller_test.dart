@@ -1,4 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' show MediaStream;
+
+import 'package:pingme/core/call_settings.dart';
 
 import 'package:pingme/services/call/call_controller.dart';
 import 'package:pingme/services/call/call_media.dart';
@@ -13,6 +16,14 @@ class FakeMedia implements CallMedia {
   void Function()? onConnected;
   @override
   void Function()? onFailed;
+  @override
+  void Function()? onRemoteStream;
+
+  bool camera = false;
+  bool cameraAllowed = true;
+  bool speakerOn = false;
+  VideoQuality? cameraQuality;
+  bool front = true;
 
   @override
   Future<void> prepare(Map<String, dynamic>? ice) async {
@@ -32,6 +43,23 @@ class FakeMedia implements CallMedia {
   bool toggleMute() => true;
   @override
   Future<bool> toggleSpeaker() async => true;
+  @override
+  Future<void> setSpeaker(bool on) async => speakerOn = on;
+  @override
+  Future<bool> setCamera(bool on, VideoQuality quality) async {
+    cameraQuality = quality;
+    camera = on && cameraAllowed;
+    calls.add('camera:$camera');
+    return camera;
+  }
+
+  @override
+  Future<bool> switchCamera() async => front = !front;
+  @override
+  MediaStream? get localVideo => null;
+  @override
+  MediaStream? get remoteStream => null;
+
   @override
   Future<void> close() async => calls.add('close');
 }
@@ -215,5 +243,79 @@ void main() {
       {'urls': ['stun:a']},
       {'urls': ['turn:b'], 'username': 'u', 'credential': 'p'},
     ]);
+  });
+
+  group('video calls', () {
+    test('a video call opens the camera at 720p, rings as video, starts on the speaker', () async {
+      await call.start(bob, video: true);
+      expect(call.video, isTrue);
+      expect(call.cameraOn, isTrue);
+      expect(media.cameraQuality, VideoQuality.p720);
+      expect(media.speakerOn, isTrue);
+      expect(sent.first.$2, 'call');
+      expect(sent.first.$3, {'video': true});
+    });
+
+    test('an incoming video call is marked as video and opens the camera on accept', () async {
+      await call.handleMessage(msg('call', payload: {'call_id': 'c1', 'caller_name': 'bob', 'video': true}));
+      expect(call.video, isTrue);
+      expect(call.remoteCameraOn, isTrue);
+      expect(media.camera, isFalse, reason: 'camera stays off until answered');
+      await call.accept();
+      expect(media.camera, isTrue);
+      expect(sentTypes(), ['accept']);
+    });
+
+    test('turning the camera on in a voice call makes it video and tells the other phone', () async {
+      await call.start(bob);
+      await call.handleMessage(msg('accept'));
+      media.onConnected!();
+      expect(call.video, isFalse);
+
+      await call.toggleCamera();
+      expect(call.video, isTrue);
+      expect(call.cameraOn, isTrue);
+      expect(sent.last.$2, 'video-state');
+      expect(sent.last.$3, {'on': true});
+
+      await call.toggleCamera();
+      expect(call.cameraOn, isFalse);
+      expect(sent.last.$3, {'on': false});
+    });
+
+    test('camera permission refused: stays a voice call', () async {
+      media.cameraAllowed = false;
+      await call.start(bob);
+      await call.handleMessage(msg('accept'));
+      await call.toggleCamera();
+      expect(call.cameraOn, isFalse);
+      expect(call.video, isFalse);
+    });
+
+    test("the other person's camera state follows video-state", () async {
+      await call.start(bob);
+      await call.handleMessage(msg('accept'));
+      await call.handleMessage(msg('video-state', payload: {'on': true}));
+      expect(call.remoteCameraOn, isTrue);
+      expect(call.video, isTrue, reason: 'switches to the video screen');
+      await call.handleMessage(msg('video-state', payload: {'on': false}));
+      expect(call.remoteCameraOn, isFalse);
+    });
+
+    test('the chosen quality is used for the camera', () async {
+      final settings = CallSettings.instance;
+      await settings.setQuality(VideoQuality.p1080);
+      addTearDown(() => settings.setQuality(VideoQuality.p720));
+      await call.start(bob, video: true);
+      expect(media.cameraQuality, VideoQuality.p1080);
+    });
+
+    test('ending the call turns the camera off and resets video', () async {
+      await call.start(bob, video: true);
+      await call.hangUp();
+      expect(call.cameraOn, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(call.video, isFalse, reason: 'reset for the next call');
+    });
   });
 }

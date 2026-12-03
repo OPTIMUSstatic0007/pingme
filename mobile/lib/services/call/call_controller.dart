@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' show MediaStream;
 
 import '../../core/call_timer.dart';
+import '../../core/call_settings.dart';
 import 'call_media.dart';
 
 enum CallPhase { idle, outgoing, incoming, connecting, connected, ended }
@@ -26,17 +28,20 @@ class CallController extends ChangeNotifier {
     required CallMedia Function() createMedia,
     required Future<Map<String, dynamic>?> Function() iceConfiguration,
     void Function()? onCallUiShouldClose,
+    CallSettings? settings,
     this.endedScreenDuration = const Duration(seconds: 2),
     this.connectTimeout = const Duration(seconds: 30),
   })  : _send = send,
         _createMedia = createMedia,
         _iceConfiguration = iceConfiguration,
-        _closeCallUi = onCallUiShouldClose;
+        _closeCallUi = onCallUiShouldClose,
+        _settings = settings ?? CallSettings.instance;
 
   final SendSignal _send;
   final CallMedia Function() _createMedia;
   final Future<Map<String, dynamic>?> Function() _iceConfiguration;
   final void Function()? _closeCallUi;
+  final CallSettings _settings;
   final Duration endedScreenDuration;
 
   /// Give up if the audio has not connected by then (a network blocking
@@ -57,6 +62,16 @@ class CallController extends ChangeNotifier {
   bool speaker = false;
   String duration = '00:00';
 
+  /// Video call (or a voice call someone turned their camera on in).
+  bool video = false;
+  bool cameraOn = false;
+  bool remoteCameraOn = false;
+  bool frontCamera = true;
+
+  /// Your camera preview and the other person's stream, for the call screen.
+  MediaStream? get localVideo => _media?.localVideo;
+  MediaStream? get remoteStream => _media?.remoteStream;
+
   /// Why the call ended, shown for a moment ("Busy", "No answer", ...).
   String? endReason;
 
@@ -69,12 +84,16 @@ class CallController extends ChangeNotifier {
   // --- actions ---------------------------------------------------------------
 
   /// Call [person]. Returns false if a call is already going on.
-  Future<bool> start(CallPeer person) async {
+  Future<bool> start(CallPeer person, {bool video = false}) async {
     if (!isFree) return false;
     _begin(person, outgoing: true, phase: CallPhase.outgoing);
+    this.video = video;
+    remoteCameraOn = video;
+    notifyListeners();
     try {
       await _prepareMedia(); // mic permission is asked now, not after an answer
-      await _send(person.id, 'call', {});
+      if (video) await _startVideo(); // preview while it rings
+      await _send(person.id, 'call', {'video': video});
     } catch (e) {
       await _end('Could not start the call');
     }
@@ -86,6 +105,7 @@ class CallController extends ChangeNotifier {
     _setPhase(CallPhase.connecting);
     try {
       await _prepareMedia(); // ready before the caller's offer arrives
+      if (video) await _startVideo();
       await _send(peer!.id, 'accept', {});
     } catch (e) {
       await _end('Could not answer');
@@ -128,6 +148,50 @@ class CallController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Camera on/off; turning it on in a voice call makes it a video call.
+  Future<void> toggleCamera() async {
+    if (_media == null || !(isActive && _phase != CallPhase.ended)) return;
+    if (cameraOn) {
+      cameraOn = await _media!.setCamera(false, _settings.quality);
+    } else {
+      final wasVideo = video;
+      video = true;
+      cameraOn = await _media!.setCamera(true, _settings.quality);
+      if (!cameraOn) video = wasVideo || remoteCameraOn;
+      // Holding the phone away to see the screen: switch to the speaker.
+      if (cameraOn && !speaker) await _setSpeaker(true);
+    }
+    notifyListeners();
+    await _sendVideoState();
+  }
+
+  Future<void> switchCamera() async {
+    if (_media == null || !cameraOn) return;
+    frontCamera = await _media!.switchCamera();
+    notifyListeners();
+  }
+
+  Future<void> _startVideo() async {
+    cameraOn = await _media!.setCamera(true, _settings.quality);
+    if (!speaker) await _setSpeaker(true); // video calls start on the speaker
+    notifyListeners();
+  }
+
+  Future<void> _setSpeaker(bool on) async {
+    await _media?.setSpeaker(on);
+    speaker = on;
+  }
+
+  Future<void> _sendVideoState() async {
+    final to = peer?.id;
+    if (to == null) return;
+    try {
+      await _send(to, 'video-state', {'on': cameraOn});
+    } catch (e) {
+      debugPrint('[Call] video-state not sent: $e');
+    }
+  }
+
   /// Accept was tapped on the phone's incoming-call screen: answer as soon
   /// as the server hands this call over.
   void expectAcceptedCall(String id) {
@@ -153,6 +217,9 @@ class CallController extends ChangeNotifier {
           phase: CallPhase.incoming,
         );
         callId = payload['call_id'] as String?;
+        video = payload['video'] == true;
+        remoteCameraOn = video;
+        notifyListeners();
         if (callId != null && callId == _autoAcceptCallId) await accept();
       case 'accept':
         if (_phase != CallPhase.outgoing || from != peer?.id) return;
@@ -176,6 +243,11 @@ class CallController extends ChangeNotifier {
         } catch (e) {
           debugPrint('[Call] bad ICE candidate: $e');
         }
+      case 'video-state':
+        if (from != peer?.id) return;
+        remoteCameraOn = payload['on'] == true;
+        if (remoteCameraOn) video = true;
+        notifyListeners();
       case 'reject':
         if (from != peer?.id) return;
         await _end(_rejectText(payload['reason'] as String?));
@@ -197,6 +269,10 @@ class CallController extends ChangeNotifier {
     callId = null;
     muted = false;
     speaker = false;
+    video = false;
+    cameraOn = false;
+    remoteCameraOn = false;
+    frontCamera = true;
     duration = '00:00';
     endReason = null;
     _setPhase(phase);
@@ -210,6 +286,7 @@ class CallController extends ChangeNotifier {
         if (to != null) _send(to, 'ice-candidate', c);
       }
       ..onConnected = _onConnected
+      ..onRemoteStream = notifyListeners
       ..onFailed = () => _failConnection(_phase == CallPhase.connected
           ? 'Connection lost'
           : "Couldn't connect. The network may be blocking calls.");
@@ -226,6 +303,7 @@ class CallController extends ChangeNotifier {
   void _onConnected() {
     if (_phase != CallPhase.connecting) return;
     _setPhase(CallPhase.connected);
+    if (cameraOn) _sendVideoState(); // the other side knows the camera is live
     _timer.onTick = (formatted) {
       duration = formatted;
       notifyListeners();
@@ -251,6 +329,7 @@ class CallController extends ChangeNotifier {
     if (_phase == CallPhase.idle || _phase == CallPhase.ended) return;
     _timer.stop();
     endReason = reason;
+    cameraOn = false;
     _setPhase(CallPhase.ended);
     _autoAcceptCallId = null;
     _closeCallUi?.call();
@@ -265,6 +344,8 @@ class CallController extends ChangeNotifier {
       _timer.reset();
       peer = null;
       callId = null;
+      video = false;
+      remoteCameraOn = false;
       _setPhase(CallPhase.idle);
     });
   }

@@ -16,5 +16,6 @@ class SignalingMessage(BaseModel):
         "reject",
         "cancel",
         "hangup",
+        "video-state",  # camera turned on/off during a call
     ]
     payload: dict

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/call_settings.dart';
 import '../services/auth/auth_service.dart';
 import '../services/realtime/realtime_service.dart';
 import '../ui/theme.dart';
@@ -93,6 +94,35 @@ class YouScreen extends StatelessWidget {
                 selected: {ThemeController.instance.mode},
                 onSelectionChanged: (s) => ThemeController.instance.setMode(s.first),
               ),
+            ),
+          ),
+          const SectionLabel('Video calls'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.lg),
+            child: ListenableBuilder(
+              listenable: CallSettings.instance,
+              builder: (context, _) {
+                final quality = CallSettings.instance.quality;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SegmentedButton<VideoQuality>(
+                      showSelectedIcon: false,
+                      segments: [
+                        for (final q in VideoQuality.values) ButtonSegment(value: q, label: Text(q.label)),
+                      ],
+                      selected: {quality},
+                      onSelectionChanged: (s) => CallSettings.instance.setQuality(s.first),
+                    ),
+                    const SizedBox(height: Space.sm),
+                    Text(
+                      'Camera quality you send: ${quality.perMinute} on mobile data. '
+                      'Lower it if video freezes.',
+                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
           const SectionLabel('Connection'),
