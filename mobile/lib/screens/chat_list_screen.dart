@@ -1,24 +1,25 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../services/auth/auth_service.dart';
 import '../services/call/call_controller.dart';
 import '../services/chat/chat_models.dart';
 import '../services/chat/chat_store.dart';
 import '../services/realtime/realtime_service.dart';
-import 'calls_screen.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
 import 'chat_screen.dart';
 import 'widgets/connection_banner.dart';
 import 'widgets/time_label.dart';
 
-/// Home screen: your chats, newest first.
-class ChatListScreen extends StatelessWidget {
+/// Chats tab: search, then your chats, newest first.
+class ChatListScreen extends StatefulWidget {
   const ChatListScreen({
     super.key,
     required this.auth,
     required this.realtime,
     required this.store,
     required this.calls,
-    this.onSignOut,
   });
 
   final AuthService auth;
@@ -26,114 +27,162 @@ class ChatListScreen extends StatelessWidget {
   final ChatStore store;
   final CallController calls;
 
-  /// Signs out (and unregisters this phone from pushes).
-  final Future<void> Function()? onSignOut;
+  @override
+  State<ChatListScreen> createState() => _ChatListScreenState();
+}
 
-  Future<void> _newChat(BuildContext context) async {
-    final username = await showDialog<String>(
+class _ChatListScreenState extends State<ChatListScreen> {
+  final _search = TextEditingController();
+  String _query = '';
+
+  ChatStore get store => widget.store;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _newChat() async {
+    final username = await showModalBottomSheet<String>(
       context: context,
-      builder: (context) => const _UsernameDialog(),
+      isScrollControlled: true,
+      builder: (context) => const _NewChatSheet(),
     );
-    if (username == null || username.isEmpty || !context.mounted) return;
+    if (username == null || username.isEmpty || !mounted) return;
     try {
       final id = await store.startConversation(username);
-      if (context.mounted) _openChat(context, id);
+      if (mounted) _openChat(id);
     } on AuthFailure catch (e) {
-      if (context.mounted) _snack(context, '@$username: ${e.message}');
+      _snack('@$username: ${e.message}');
     } catch (_) {
-      if (context.mounted) _snack(context, 'Could not start a chat with @$username');
+      _snack('Could not start a chat with @$username');
     }
   }
 
-  void _openChat(BuildContext context, String conversationId) {
+  void _openChat(String conversationId) {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ChatScreen(
           conversationId: conversationId,
           store: store,
-          realtime: realtime,
-          calls: calls,
+          realtime: widget.realtime,
+          calls: widget.calls,
         ),
       ),
     );
   }
 
-  void _snack(BuildContext context, String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  bool _matches(ConversationSummary chat) {
+    if (_query.isEmpty) return true;
+    final q = _query.toLowerCase();
+    return chat.title.toLowerCase().contains(q) || chat.otherUser.username.toLowerCase().contains(q);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('PingMe'),
-        actions: [
-          IconButton(
-            tooltip: 'Calls',
-            icon: const Icon(Icons.call),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => CallsScreen(auth: auth, calls: calls)),
-            ),
-          ),
-          PopupMenuButton<String>(
-            onSelected: (value) async {
-              if (value == 'signout') {
-                if (onSignOut != null) {
-                  await onSignOut!();
-                } else {
-                  await realtime.stop();
-                  await auth.signOut();
-                }
-              }
-            },
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                enabled: false,
-                child: Text('Signed in as @${auth.user?.username ?? ''}'),
-              ),
-              const PopupMenuItem(value: 'signout', child: Text('Sign out')),
-            ],
-          ),
-        ],
+        toolbarHeight: 64,
+        title: Text('Chats', style: theme.textTheme.headlineMedium),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _newChat(context),
-        icon: const Icon(Icons.edit),
+        onPressed: _newChat,
+        icon: const Icon(Icons.edit_outlined),
         label: const Text('New chat'),
       ),
       body: ListenableBuilder(
         listenable: store,
         builder: (context, _) {
-          final chats = store.conversations;
+          final all = store.conversations;
+          final chats = all.where(_matches).toList();
           return Column(
             children: [
-              ConnectionBanner(realtime: realtime, pending: store.pendingCount),
+              ConnectionBanner(realtime: widget.realtime, pending: store.pendingCount),
+              if (all.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.lg, Space.sm),
+                  child: TextField(
+                    controller: _search,
+                    onChanged: (v) => setState(() => _query = v.trim()),
+                    textInputAction: TextInputAction.search,
+                    decoration: InputDecoration(
+                      hintText: 'Search chats',
+                      prefixIcon: const Icon(Icons.search_rounded),
+                      isDense: true,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(Radii.pill),
+                        borderSide: BorderSide.none,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(Radii.pill),
+                        borderSide: BorderSide.none,
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(Radii.pill),
+                        borderSide: BorderSide(color: theme.colorScheme.primary, width: 1.5),
+                      ),
+                      suffixIcon: _query.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Clear search',
+                              icon: const Icon(Icons.close_rounded),
+                              onPressed: () {
+                                _search.clear();
+                                setState(() => _query = '');
+                              },
+                            ),
+                    ),
+                  ),
+                ),
               Expanded(
                 child: RefreshIndicator(
                   onRefresh: store.loadConversations,
-                  child: chats.isEmpty
+                  child: all.isEmpty
                       ? ListView(
                           children: [
-                            const SizedBox(height: 120),
-                            Center(
-                              child: Text(
-                                store.loadingConversations
-                                    ? 'Loading chats…'
-                                    : 'No chats yet.\nTap "New chat" and type a username.',
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
+                            const SizedBox(height: 80),
+                            store.loadingConversations
+                                ? const Center(child: CircularProgressIndicator(strokeWidth: 2.5))
+                                : EmptyState(
+                                    icon: Icons.forum_outlined,
+                                    title: 'No chats yet',
+                                    message: 'Start a chat with someone by their PingMe username.',
+                                    action: FilledButton.icon(
+                                      onPressed: _newChat,
+                                      icon: const Icon(Icons.person_add_alt_1_rounded),
+                                      label: const Text('Find someone'),
+                                    ),
+                                  ),
                           ],
                         )
-                      : ListView.separated(
-                          itemCount: chats.length,
-                          separatorBuilder: (_, __) => const Divider(height: 1, indent: 72),
-                          itemBuilder: (context, i) => _ChatTile(
-                            chat: chats[i],
-                            myId: store.myId,
-                            typing: store.isTyping(chats[i].id),
-                            onTap: () => _openChat(context, chats[i].id),
-                          ),
-                        ),
+                      : chats.isEmpty
+                          ? ListView(
+                              children: [
+                                const SizedBox(height: 60),
+                                EmptyState(
+                                  icon: Icons.search_off_rounded,
+                                  title: 'No matches',
+                                  message: 'Nobody called "$_query" in your chats.',
+                                ),
+                              ],
+                            )
+                          : ListView.builder(
+                              padding: const EdgeInsets.only(bottom: 96),
+                              itemCount: chats.length,
+                              itemBuilder: (context, i) => _ChatTile(
+                                chat: chats[i],
+                                myId: store.myId,
+                                typing: store.isTyping(chats[i].id),
+                                onTap: () => _openChat(chats[i].id),
+                              ),
+                            ),
                 ),
               ),
             ],
@@ -160,50 +209,108 @@ class _ChatTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final last = chat.lastMessage;
+    final mine = last != null && last.senderId == myId;
     final preview = typing
         ? 'typing…'
         : last == null
             ? 'Say hi 👋'
-            : (last.senderId == myId ? 'You: ' : '') + last.content;
+            : last.content;
     final unread = chat.unreadCount > 0;
 
-    return ListTile(
+    return InkWell(
       onTap: onTap,
-      leading: CircleAvatar(child: Text(chat.title.characters.first.toUpperCase())),
-      title: Text(chat.title, style: TextStyle(fontWeight: unread ? FontWeight.bold : null)),
-      subtitle: Text(
-        preview,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: typing ? theme.colorScheme.primary : null,
-          fontStyle: typing ? FontStyle.italic : null,
-        ),
-      ),
-      trailing: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          if (last != null) Text(shortTime(last.createdAt), style: theme.textTheme.bodySmall),
-          if (unread) ...[
-            const SizedBox(height: 4),
-            Badge(label: Text('${chat.unreadCount}')),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: 10),
+        child: Row(
+          children: [
+            Avatar(name: chat.title, size: 52),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          chat.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: unread ? FontWeight.w800 : FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      if (last != null)
+                        Text(
+                          shortTime(last.createdAt),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: unread ? scheme.primary : scheme.onSurfaceVariant,
+                            fontWeight: unread ? FontWeight.w700 : FontWeight.w500,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    children: [
+                      if (mine && !typing) ...[
+                        Icon(
+                          last.status == MessageStatus.read
+                              ? Icons.done_all_rounded
+                              : last.status == MessageStatus.delivered
+                                  ? Icons.done_all_rounded
+                                  : last.status == MessageStatus.pending
+                                      ? Icons.schedule_rounded
+                                      : Icons.check_rounded,
+                          size: 16,
+                          color: last.status == MessageStatus.read ? scheme.primary : scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 3),
+                      ],
+                      Expanded(
+                        child: Text(
+                          preview,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: typing
+                                ? scheme.primary
+                                : unread
+                                    ? scheme.onSurface
+                                    : scheme.onSurfaceVariant,
+                            fontStyle: typing ? FontStyle.italic : null,
+                            fontWeight: unread ? FontWeight.w600 : null,
+                          ),
+                        ),
+                      ),
+                      if (unread) ...[
+                        const SizedBox(width: Space.sm),
+                        CountPill(count: chat.unreadCount),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
           ],
-        ],
+        ),
       ),
     );
   }
 }
 
-class _UsernameDialog extends StatefulWidget {
-  const _UsernameDialog();
+/// Bottom sheet: type a username to start a chat.
+class _NewChatSheet extends StatefulWidget {
+  const _NewChatSheet();
 
   @override
-  State<_UsernameDialog> createState() => _UsernameDialogState();
+  State<_NewChatSheet> createState() => _NewChatSheetState();
 }
 
-class _UsernameDialogState extends State<_UsernameDialog> {
+class _NewChatSheetState extends State<_NewChatSheet> {
   final _controller = TextEditingController();
 
   @override
@@ -212,21 +319,49 @@ class _UsernameDialogState extends State<_UsernameDialog> {
     super.dispose();
   }
 
+  void _submit() {
+    final name = _controller.text.trim().replaceFirst('@', '');
+    if (name.isEmpty) return;
+    HapticFeedback.lightImpact();
+    Navigator.of(context).pop(name);
+  }
+
   @override
   Widget build(BuildContext context) {
-    void submit() => Navigator.of(context).pop(_controller.text.trim().replaceFirst('@', ''));
-    return AlertDialog(
-      title: const Text('New chat'),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        decoration: const InputDecoration(labelText: 'Username', prefixText: '@'),
-        onSubmitted: (_) => submit(),
+    final theme = Theme.of(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        Space.xl,
+        0,
+        Space.xl,
+        MediaQuery.viewInsetsOf(context).bottom + Space.xl,
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-        FilledButton(onPressed: submit, child: const Text('Start chat')),
-      ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('New chat', style: theme.textTheme.headlineSmall),
+          const SizedBox(height: Space.xs),
+          Text(
+            'Ask your friend for their PingMe username.',
+            style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: Space.lg),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            autocorrect: false,
+            textInputAction: TextInputAction.go,
+            decoration: const InputDecoration(
+              hintText: 'username',
+              prefixIcon: Icon(Icons.alternate_email_rounded),
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+          const SizedBox(height: Space.lg),
+          FilledButton(onPressed: _submit, child: const Text('Start chat')),
+        ],
+      ),
     );
   }
 }

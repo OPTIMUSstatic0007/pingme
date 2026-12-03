@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../services/realtime/realtime_service.dart';
+import '../../ui/theme.dart';
 
 /// Thin strip shown while there is no live connection to the server.
 class ConnectionBanner extends StatelessWidget {
@@ -14,33 +15,45 @@ class ConnectionBanner extends StatelessWidget {
     return ListenableBuilder(
       listenable: realtime,
       builder: (context, _) {
-        if (realtime.isConnected) return const SizedBox.shrink();
+        final connected = realtime.isConnected;
         final connecting = realtime.status == RealtimeStatus.connecting;
         final scheme = Theme.of(context).colorScheme;
         final waiting = pending > 0 ? ' $pending message(s) will send when it is back.' : '';
-        return Material(
-          color: connecting ? scheme.secondaryContainer : scheme.errorContainer,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: connecting
-                      ? const CircularProgressIndicator(strokeWidth: 2)
-                      : const Icon(Icons.wifi_off, size: 16),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    connecting ? 'Connecting…' : 'Waiting for Wi-Fi…$waiting',
-                    style: Theme.of(context).textTheme.bodySmall,
+        return AnimatedSize(
+          duration: Motion.medium,
+          curve: Curves.easeOutCubic,
+          child: connected
+              ? const SizedBox(width: double.infinity)
+              : Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.lg, Space.sm),
+                  padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: connecting ? scheme.secondaryContainer : scheme.errorContainer,
+                    borderRadius: BorderRadius.circular(Radii.sm),
+                  ),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: connecting
+                            ? CircularProgressIndicator(strokeWidth: 2, color: scheme.onSecondaryContainer)
+                            : Icon(Icons.wifi_off_rounded, size: 16, color: scheme.onErrorContainer),
+                      ),
+                      const SizedBox(width: Space.md),
+                      Expanded(
+                        child: Text(
+                          connecting ? 'Connecting…' : 'Waiting for Wi-Fi…$waiting',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: connecting ? scheme.onSecondaryContainer : scheme.onErrorContainer,
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
-          ),
         );
       },
     );

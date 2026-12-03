@@ -6,7 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'core/server_discovery.dart';
 import 'screens/call_screen.dart';
-import 'screens/chat_list_screen.dart';
+import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'services/auth/auth_service.dart';
 import 'services/call/call_controller.dart';
@@ -16,18 +16,21 @@ import 'services/chat/chat_cache.dart';
 import 'services/chat/chat_store.dart';
 import 'services/push/push_service.dart';
 import 'services/realtime/realtime_service.dart';
+import 'ui/theme.dart';
+import 'ui/theme_controller.dart';
 
 final navigatorKey = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await ThemeController.instance.load();
   try {
     // Needs android/app/google-services.json; without it the app runs with
     // push turned off.
     await Firebase.initializeApp();
     FirebaseMessaging.onBackgroundMessage(firebaseBackgroundHandler);
     await FlutterCallkitIncoming.onBackgroundMessage(callkitBackgroundHandler);
-    // Public server address published by go_live.py (Cloudflare tunnel).
+    // Public server address published by go_live.py (Tailscale Funnel).
     await ServerDiscovery.resolve();
   } catch (e) {
     debugPrint('[main] Firebase not configured, push off: $e');
@@ -40,16 +43,18 @@ class PingMeApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'PingMe',
-      navigatorKey: navigatorKey,
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorSchemeSeed: const Color(0xFF6366F1),
-        useMaterial3: true,
-        brightness: Brightness.dark,
+    final themes = ThemeController.instance;
+    return ListenableBuilder(
+      listenable: themes,
+      builder: (context, _) => MaterialApp(
+        title: 'PingMe',
+        navigatorKey: navigatorKey,
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        themeMode: themes.mode,
+        home: const AuthGate(),
       ),
-      home: const AuthGate(),
     );
   }
 }
@@ -91,7 +96,7 @@ class _AuthGateState extends State<AuthGate> {
   @override
   Widget build(BuildContext context) {
     if (_restoring) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return const Scaffold(body: Center(child: CircularProgressIndicator(strokeWidth: 2.5)));
     }
     if (!_auth.isSignedIn) return LoginScreen(auth: _auth);
     // Keyed by user so a different account gets fresh chat state.
@@ -219,7 +224,7 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
   }
 
   @override
-  Widget build(BuildContext context) => ChatListScreen(
+  Widget build(BuildContext context) => HomeScreen(
         auth: widget.auth,
         realtime: _realtime,
         store: _store,
