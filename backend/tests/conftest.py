@@ -32,6 +32,8 @@ os.environ["SECRET_KEY"] = "test-secret-key-only-for-pytest-0123456789abcdef"
 os.environ["ALGORITHM"] = "HS256"
 os.environ["RATE_LIMIT_ENABLED"] = "true"
 os.environ["ALLOW_INSECURE_DEV_WS"] = "false"
+# Never send real pushes from tests; tests that need push install a fake.
+os.environ["FIREBASE_CREDENTIALS_FILE"] = ""
 
 requires_db = pytest.mark.skipif(
     TEST_DATABASE_URL is None,
