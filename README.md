@@ -68,9 +68,13 @@ Google sign-in and push need `mobile/android/app/google-services.json` (git-igno
 python backend/scripts/go_live.py
 ```
 
-This starts the server in live mode (reachable only through the tunnel, dev-only routes off), opens a free Cloudflare quick tunnel, and publishes its `https://….trycloudflare.com` address to Firebase Remote Config as `server_url`. The app reads that address at startup and follows it while running, so after a restart (new address) open apps reconnect by themselves within seconds. Needs `cloudflared` installed and `FIREBASE_CREDENTIALS_FILE` in `backend/.env`. Ctrl+C stops everything.
+This starts the server in live mode on port 8100 (reachable only through the tunnel, dev-only routes off), switches on **Tailscale Funnel**, and publishes the permanent address `https://<pc>.<tailnet>.ts.net` to Firebase Remote Config as `server_url`. The app reads that address at startup and follows changes while running. Ctrl+C stops the server and switches Funnel off.
 
-Apps built with `--dart-define=SIGNALING_HOST=…` keep using that host instead (handy for Wi-Fi-only testing).
+One-time setup: install Tailscale, sign in, and enable Funnel for the tailnet (`tailscale funnel 8100` prints the approval link). Needs `FIREBASE_CREDENTIALS_FILE` in `backend/.env`.
+
+`--tunnel cloudflare` uses a Cloudflare quick tunnel instead (no account; new address each time, and Cloudflare sometimes refuses new tunnels).
+
+The dev server (`backend/run.py`, port 8000) is never put behind a tunnel. Apps built with `--dart-define=SIGNALING_HOST=…` keep using that host instead (Wi-Fi-only testing).
 
 The PC has to stay on and awake while people use PingMe. Calls between very different networks may later need a TURN relay (`TURN_URLS` in `backend/.env`).
 

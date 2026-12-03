@@ -209,6 +209,8 @@ Chosen setup: the backend runs on our own PC, and Cloudflare Tunnel gives it a p
 - [x] `backend/scripts/go_live.py`: live-mode server + quick tunnel + publish the address to Firebase Remote Config (`server_url`)
 - [x] App finds the server through Remote Config (`wss://…trycloudflare.com`) and follows a new address while running
 - [x] Verified end to end on the emulator over the public internet, including a tunnel restart
+- [x] Tailscale Funnel as the default tunnel: permanent `https://<pc>.<tailnet>.ts.net` address, free, no domain; Cloudflare quick tunnel kept as `--tunnel cloudflare`
+- [ ] Later, if PingMe goes public: its own domain + Cloudflare named tunnel (switch = one Remote Config change, no app update)
 - [ ] Short-lived TURN credentials served by the backend, never hardcoded in the app
 - [ ] Windows: stop the PC from sleeping, auto-login or run Docker at boot, Windows Update active hours set
 - [ ] Note the limits: if the PC is off, asleep or loses power, PingMe is down
