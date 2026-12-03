@@ -52,11 +52,25 @@ class ApiClient {
 
     final decoded = response.body.isEmpty ? null : jsonDecode(response.body);
     if (response.statusCode >= 400) {
-      final detail = decoded is Map && decoded['detail'] != null
-          ? decoded['detail'].toString()
-          : 'Request failed';
-      throw ApiException(response.statusCode, detail);
+      throw ApiException(response.statusCode, readableDetail(decoded));
     }
     return decoded;
   }
+}
+
+/// The server's error as one readable sentence. FastAPI sends either a
+/// string or, for invalid input, a list like [{"msg": "...", "loc": [...]}].
+String readableDetail(Object? body) {
+  final detail = body is Map ? body['detail'] : null;
+  if (detail is String && detail.isNotEmpty) return detail;
+  if (detail is List && detail.isNotEmpty && detail.first is Map) {
+    final first = detail.first as Map;
+    final field = first['loc'] is List && (first['loc'] as List).isNotEmpty
+        ? (first['loc'] as List).last.toString()
+        : null;
+    var message = (first['msg'] ?? 'Invalid input').toString();
+    message = message.replaceFirst(RegExp(r'^Value error, '), '');
+    return field == null || field == 'body' ? message : '$field: $message';
+  }
+  return 'Request failed';
 }

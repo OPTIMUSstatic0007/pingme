@@ -4,7 +4,7 @@ PingMe is an app-to-app calling and messaging app. The core use case: a person w
 
 **Budget rule for V1: zero spend.** Everything in V1 runs on free tiers or on our own server. Anything that needs paid storage or paid accounts moves to V2.
 
-_Last updated: 3 Dec 2026 (Phase 4 server side)_
+_Last updated: 3 Dec 2026 (chat screens)_
 
 ---
 
@@ -134,10 +134,10 @@ Server side (done):
 - [x] Message pagination (cursor `before=<message id>`) + index on `(conversation_id, created_at)`
 - [x] Chat list with the other person, last message and unread count, newest activity first
 
-App side (with the chat screens, Phase 5):
-- [ ] Offline queue on the phone (messages typed without Wi-Fi send when it returns)
-- [ ] Auto reconnect with backoff; "Waiting for Wi-Fi" banner
-- [ ] Local message cache on the phone (SQLite / `drift`) so chats open instantly offline
+App side:
+- [x] Offline queue on the phone (messages typed without Wi-Fi send when it returns; same client_id so no duplicates)
+- [x] Auto reconnect with backoff (1 s to 30 s); "Waiting for Wi-Fi" banner with the number of waiting messages
+- [ ] Local message cache on the phone (SQLite / `drift`) so chats open instantly offline and the queue survives an app restart
 
 Later:
 - [ ] Online / last seen (with a privacy toggle)
@@ -149,7 +149,9 @@ Later:
 - [x] App: secure `/ws` with the access token; call people by username (`GET /users/lookup`)
 - [x] Developer email/password login in debug builds only (emulators without a Google account)
 - [ ] **Add contact by QR code** (scan the other person's QR) and by username search
-- [ ] Chat list, chat screen, contact list
+- [x] Chat list (last message, time, unread badge, newest first) and chat screen (bubbles, ticks, typing, older messages on scroll)
+- [x] Start a chat by username
+- [ ] Contact list
 - [ ] Call screens: outgoing, incoming, in-call
 - [ ] Call history screen
 - [ ] Profile and settings (name, avatar initials, privacy, notifications)

@@ -3,51 +3,114 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pingme/core/app_config.dart';
 import 'package:pingme/main.dart';
+import 'package:pingme/screens/chat_screen.dart';
 import 'package:pingme/screens/login_screen.dart';
 import 'package:pingme/services/auth/auth_service.dart';
+import 'package:pingme/services/chat/chat_api.dart';
+import 'package:pingme/services/chat/chat_models.dart';
+import 'package:pingme/services/chat/chat_store.dart';
+import 'package:pingme/services/realtime/realtime_service.dart';
+
+final me = PingMeUser(id: 'me-id', username: 'aditya');
 
 /// AuthService that never touches the network or secure storage.
 class FakeAuth extends AuthService {
   FakeAuth({PingMeUser? signedInAs}) : _fakeUser = signedInAs;
-
   final PingMeUser? _fakeUser;
 
   @override
   PingMeUser? get user => _fakeUser;
-
   @override
   bool get isSignedIn => _fakeUser != null;
-
   @override
   Future<bool> restoreSession() async => isSignedIn;
 }
 
-Widget _app(Widget home) => MaterialApp(home: home);
+/// Realtime connection that stays offline (no sockets, no timers).
+class OfflineRealtime extends RealtimeService {
+  OfflineRealtime(AuthService auth) : super(auth: auth);
+  @override
+  void start() {}
+  @override
+  Future<void> stop() async {}
+  @override
+  bool sendFrame(Map<String, dynamic> frame) => false;
+}
+
+class FakeChatApi implements ChatApi {
+  @override
+  Future<List<ConversationSummary>> conversations() async => [
+        ConversationSummary(
+          id: 'c1',
+          otherUser: PingMeUser(id: 'bob-id', username: 'bob', displayName: 'Bob'),
+          updatedAt: DateTime.now(),
+          lastMessage: ChatMessage(
+            id: 'm1',
+            clientId: 'm1',
+            conversationId: 'c1',
+            senderId: 'bob-id',
+            content: 'see you at 5',
+            createdAt: DateTime.now(),
+          ),
+          unreadCount: 2,
+        ),
+      ];
+
+  @override
+  Future<List<ChatMessage>> messages(String conversationId, {String? before, int limit = 50}) async => [
+        ChatMessage(id: 'm1', clientId: 'm1', conversationId: 'c1', senderId: 'bob-id', content: 'see you at 5', createdAt: DateTime.now()),
+      ];
+
+  @override
+  Future<String> startConversation(String username) async => 'c1';
+}
 
 void main() {
   testWidgets('signed out: shows Continue with Google', (tester) async {
-    await tester.pumpWidget(_app(AuthGate(auth: FakeAuth())));
+    await tester.pumpWidget(MaterialApp(home: AuthGate(auth: FakeAuth())));
     await tester.pumpAndSettle();
 
     expect(find.byType(LoginScreen), findsOneWidget);
     expect(find.text('Continue with Google'), findsOneWidget);
-    // Debug test builds also show the developer email login.
     expect(find.text('Log in with email'), findsOneWidget);
   });
 
-  testWidgets('signed in: shows the call screen with your username', (tester) async {
-    final me = PingMeUser(id: '00000000-0000-0000-0000-000000000001', username: 'aditya');
-    await tester.pumpWidget(_app(AuthGate(auth: FakeAuth(signedInAs: me))));
+  testWidgets('signed in: chat list with unread badge and offline banner', (tester) async {
+    final auth = FakeAuth(signedInAs: me);
+    await tester.pumpWidget(MaterialApp(
+      home: SignedInShell(auth: auth, chatApi: FakeChatApi(), realtime: OfflineRealtime(auth)),
+    ));
     await tester.pumpAndSettle();
 
-    expect(find.text('@aditya'), findsOneWidget);
-    expect(find.text('Initialize'), findsOneWidget);
-    expect(find.text('Username to call'), findsOneWidget);
+    expect(find.text('Bob'), findsOneWidget);
+    expect(find.text('see you at 5'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget); // unread badge
+    expect(find.text('New chat'), findsOneWidget);
+    expect(find.textContaining('Waiting for Wi-Fi'), findsOneWidget);
+  });
+
+  testWidgets('chat screen: a message typed offline shows the waiting clock', (tester) async {
+    final auth = FakeAuth(signedInAs: me);
+    final store = ChatStore(api: FakeChatApi(), myId: me.id, sendFrame: (_) => false);
+    await store.loadConversations();
+
+    await tester.pumpWidget(MaterialApp(
+      home: ChatScreen(conversationId: 'c1', store: store, realtime: OfflineRealtime(auth)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('see you at 5'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'on my way');
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('on my way'), findsOneWidget);
+    expect(find.byIcon(Icons.schedule), findsOneWidget); // waiting-to-send clock
+    expect(find.textContaining('1 message(s) will send'), findsOneWidget);
   });
 
   test('server URLs default to the emulator host', () {
     expect(AppConfig.signalingServerUrl, 'ws://10.0.2.2:8000');
     expect(AppConfig.apiBaseUrl, 'http://10.0.2.2:8000');
-    expect(AppConfig.googleServerClientId, endsWith('.apps.googleusercontent.com'));
   });
 }

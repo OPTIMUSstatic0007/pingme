@@ -4,8 +4,12 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'core/app_config.dart';
 import 'core/call_state.dart';
 import 'core/call_timer.dart';
+import 'screens/chat_list_screen.dart';
 import 'screens/login_screen.dart';
 import 'services/auth/auth_service.dart';
+import 'services/chat/chat_api.dart';
+import 'services/chat/chat_store.dart';
+import 'services/realtime/realtime_service.dart';
 import 'services/signaling/signaling_service.dart';
 import 'services/webrtc/webrtc_service.dart';
 
@@ -71,8 +75,52 @@ class _AuthGateState extends State<AuthGate> {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     if (!_auth.isSignedIn) return LoginScreen(auth: _auth);
-    return SignalingTestScreen(auth: _auth);
+    // Keyed by user so a different account gets fresh chat state.
+    return SignedInShell(key: ValueKey(_auth.user!.id), auth: _auth);
   }
+}
+
+/// Lives while a user is signed in: owns the shared connection and chat state.
+class SignedInShell extends StatefulWidget {
+  const SignedInShell({super.key, required this.auth, this.chatApi, this.realtime});
+
+  final AuthService auth;
+
+  /// Injected in tests.
+  final ChatApi? chatApi;
+  final RealtimeService? realtime;
+
+  @override
+  State<SignedInShell> createState() => _SignedInShellState();
+}
+
+class _SignedInShellState extends State<SignedInShell> {
+  late final RealtimeService _realtime = widget.realtime ?? RealtimeService(auth: widget.auth);
+  late final ChatStore _store = ChatStore(
+    api: widget.chatApi ?? RestChatApi(widget.auth),
+    myId: widget.auth.user!.id,
+    sendFrame: _realtime.sendFrame,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _realtime.chatHandler = _store.handleEvent;
+    _realtime.onConnected = _store.flushOutbox;
+    _store.loadConversations();
+    _realtime.start();
+  }
+
+  @override
+  void dispose() {
+    _realtime.dispose();
+    _store.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      ChatListScreen(auth: widget.auth, realtime: _realtime, store: _store);
 }
 
 // ---------------------------------------------------------------------------
@@ -86,9 +134,12 @@ class _AuthGateState extends State<AuthGate> {
 
 
 class SignalingTestScreen extends StatefulWidget {
-  const SignalingTestScreen({super.key, required this.auth});
+  const SignalingTestScreen({super.key, required this.auth, required this.realtime});
 
   final AuthService auth;
+
+  /// The app's shared connection (chat and calls use the same one).
+  final RealtimeService realtime;
 
   @override
   State<SignalingTestScreen> createState() => _SignalingTestScreenState();
@@ -96,7 +147,7 @@ class SignalingTestScreen extends StatefulWidget {
 
 class _SignalingTestScreenState extends State<SignalingTestScreen> {
   final WebRTCService _webrtc = WebRTCService();
-  final SignalingService _signaling = SignalingService();
+  SignalingService get _signaling => widget.realtime.signaling;
   final CallTimer _callTimer = CallTimer();
 
   // UI state
@@ -179,14 +230,12 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
     });
 
     try {
-      // Listen for incoming signaling messages.
-      _signaling.onMessage = _handleSignalingMessage;
-
-      await _signaling.connect(
-        userId: _me.id,
-        serverUrl: AppConfig.signalingServerUrl,
-        accessToken: await widget.auth.validAccessToken(),
-      );
+      // Use the app's shared connection; just listen for call messages.
+      widget.realtime.callHandler = _handleSignalingMessage;
+      await widget.realtime.ensureConnected();
+      if (!widget.realtime.isConnected) {
+        throw StateError('Server not reachable (${AppConfig.signalingServerUrl})');
+      }
 
       _addLog('✓ Connected as "@${_me.username}"');
 
@@ -691,7 +740,7 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   @override
   void dispose() {
     _callTimer.dispose();
-    _signaling.disconnect();
+    widget.realtime.callHandler = null;  // the shared connection stays open
     _webrtc.dispose();
     _targetIdController.dispose();
     super.dispose();
@@ -703,21 +752,7 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text('@${_me.username}'),
-        actions: [
-          IconButton(
-            tooltip: 'Sign out',
-            icon: const Icon(Icons.logout),
-            onPressed: _loading || _callState != CallState.idle
-                ? null
-                : () async {
-                    await _signaling.disconnect();
-                    await widget.auth.signOut();
-                  },
-          ),
-        ],
-      ),
+      appBar: AppBar(title: Text('Call test · @${_me.username}')),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
