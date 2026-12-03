@@ -1,7 +1,7 @@
 from typing import List
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_current_user
@@ -11,10 +11,9 @@ from app.models.user import User
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.message_repository import MessageRepository
 from app.schemas.message import MessageCreate, MessageResponse
+from app.services import chat_service
+from app.services.chat_service import ChatError
 from app.services.message_service import MessageService
-from app.services.push_service import get_push_sender
-from app.websocket.connection_manager import manager
-from app.websocket.router import run_detached
 
 router = APIRouter(
     prefix="/messages",
@@ -41,50 +40,40 @@ def _http_error(error: Exception) -> HTTPException:
 async def send_message(
     request: MessageCreate,
     current_user: User = Depends(get_current_user),
-    service: MessageService = Depends(get_message_service),
 ):
+    """Send a message. The recipient gets it live on /ws, or by push if offline.
+    The app should prefer the "chat.send" frame on /ws; this is the same path."""
     try:
-        message = await service.send_message(
-            conversation_id=request.conversation_id,
-            sender_id=current_user.id,
-            content=request.content,
+        return await chat_service.send_message(
+            current_user.id,
+            current_user.username,
+            request.conversation_id,
+            request.content,
+            request.client_id,
         )
-    except (LookupError, PermissionError) as e:
-        raise _http_error(e)
-
-    recipient_id = await service.recipient_of(request.conversation_id, current_user.id)
-    if recipient_id is not None and str(recipient_id) not in manager.active_connections:
-        # Offline: tell their phone. The text itself is not sent through Google.
-        run_detached(
-            get_push_sender().send_to_user(
-                recipient_id,
-                {
-                    "type": "new_message",
-                    "conversation_id": str(message.conversation_id),
-                    "message_id": str(message.id),
-                    "sender_id": str(current_user.id),
-                },
-                notification={
-                    "title": "PingMe",
-                    "body": f"New message from {current_user.username}",
-                },
-                ttl_seconds=7 * 24 * 60 * 60,
-                collapse_key=str(message.conversation_id),
-            )
-        )
-    return message
+    except ChatError as e:
+        status_code = status.HTTP_403_FORBIDDEN if e.status == 404 else e.status
+        raise HTTPException(status_code=status_code, detail=e.detail)
 
 
 @router.get("/{conversation_id}", response_model=List[MessageResponse])
 async def get_messages(
     conversation_id: UUID,
+    limit: int = Query(default=50, ge=1, le=200),
+    before: UUID | None = Query(
+        default=None, description="Message id: return the messages sent before it (paging)."
+    ),
     current_user: User = Depends(get_current_user),
     service: MessageService = Depends(get_message_service),
 ):
+    """Newest page of messages, oldest first within the page. For older
+    messages, pass the id of the first message you have as `before`."""
     try:
         return await service.get_messages(
             conversation_id=conversation_id,
             user_id=current_user.id,
+            limit=limit,
+            before=before,
         )
     except (LookupError, PermissionError) as e:
         raise _http_error(e)
@@ -96,10 +85,12 @@ async def mark_message_read(
     current_user: User = Depends(get_current_user),
     service: MessageService = Depends(get_message_service),
 ):
+    """Mark this message, and everything before it from the other person, as read."""
     try:
-        await service.mark_message_read(
+        conversation_id = await service.check_can_mark_read(
             message_id=message_id,
             user_id=current_user.id,
         )
     except (LookupError, PermissionError) as e:
         raise _http_error(e)
+    await chat_service.mark_read(current_user.id, conversation_id, message_id)

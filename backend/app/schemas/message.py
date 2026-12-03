@@ -9,6 +9,9 @@ MAX_MESSAGE_LENGTH = 4000
 class MessageCreate(BaseModel):
     conversation_id: UUID
     content: str = Field(max_length=MAX_MESSAGE_LENGTH)
+    # Optional ID made by the phone; sending again with the same ID returns
+    # the first message instead of creating a duplicate.
+    client_id: str | None = Field(default=None, min_length=1, max_length=64)
 
     @field_validator("content")
     @classmethod
@@ -23,7 +26,10 @@ class MessageResponse(BaseModel):
     conversation_id: UUID
     sender_id: UUID
     content: str
+    client_id: str | None = None
     is_read: bool
     created_at: datetime
+    delivered_at: datetime | None = None
+    read_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)

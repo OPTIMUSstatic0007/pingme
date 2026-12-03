@@ -10,7 +10,11 @@ from app.database.session import get_db
 from app.models.user import User
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.user_repository import UserRepository
-from app.schemas.conversation import ConversationCreate, ConversationResponse
+from app.schemas.conversation import (
+    ConversationCreate,
+    ConversationResponse,
+    ConversationSummary,
+)
 from app.services.conversation_service import ConversationService
 
 router = APIRouter(
@@ -45,12 +49,22 @@ async def create_conversation(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
-@router.get("/", response_model=List[ConversationResponse])
+@router.get("/", response_model=List[ConversationSummary])
 async def list_conversations(
     current_user: User = Depends(get_current_user),
-    service: ConversationService = Depends(get_conversation_service),
+    db: AsyncSession = Depends(get_db),
 ):
-    return await service.list_conversations(current_user.id)
+    """Chat list: newest activity first, with the other person, last message and unread count."""
+    rows = await ConversationRepository(db).summaries_for_user(current_user.id)
+    return [
+        ConversationSummary(
+            **ConversationResponse.model_validate(row["conversation"]).model_dump(),
+            other_user=row["other_user"],
+            last_message=row["last_message"],
+            unread_count=row["unread_count"],
+        )
+        for row in rows
+    ]
 
 
 @router.get("/{conversation_id}", response_model=ConversationResponse)
