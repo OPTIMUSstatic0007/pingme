@@ -1,23 +1,29 @@
 """
-Put PingMe on the internet from this PC with a free Cloudflare quick tunnel.
+Put PingMe on the internet from this PC.
 
-    python backend/scripts/go_live.py
+    python backend/scripts/go_live.py                     # Tailscale Funnel (default)
+    python backend/scripts/go_live.py --tunnel cloudflare # Cloudflare quick tunnel
 
-1. Starts the backend in live mode: only reachable through the tunnel
-   (127.0.0.1), the dev-only /ws/{user_id} route off, rate limits using
-   the real client IP from Cloudflare.
-2. Starts `cloudflared tunnel --url ...` and reads the public address.
+1. Starts the backend in live mode on port 8100: only reachable through the
+   tunnel (127.0.0.1), the dev-only /ws/{user_id} route off, rate limits
+   using the real client IP. (The dev server, backend/run.py, uses 8000 and
+   is never exposed, even if a tunnel is left on.)
+2. Opens the tunnel:
+   - Tailscale Funnel: a permanent https://<pc>.<tailnet>.ts.net address
+     (needs Tailscale installed, signed in and Funnel enabled once)
+   - Cloudflare quick tunnel: a new https://...trycloudflare.com address
+     each time; no account, but Cloudflare sometimes refuses new tunnels
 3. Waits until https://<address>/health answers.
 4. Publishes the address to Firebase Remote Config as `server_url`, so the
    app finds it (open apps switch over by themselves).
 
-Ctrl+C stops the server and the tunnel. A quick tunnel gets a new address
-each time; the app follows it through Remote Config.
+Ctrl+C stops the server and closes the tunnel (Funnel is switched off).
 
-Options: --port 8000, --no-publish (just print the address).
+Options: --tunnel tailscale|cloudflare, --port 8100, --no-publish.
 """
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -34,7 +40,9 @@ sys.path.insert(0, str(BACKEND))
 
 TUNNEL_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 REGISTERED = re.compile(r"Registered tunnel connection", re.IGNORECASE)
-WINDOWS_DEFAULT =r"C:\Program Files (x86)\cloudflared\cloudflared.exe"
+WINDOWS_DEFAULT = r"C:\Program Files (x86)\cloudflared\cloudflared.exe"
+TAILSCALE_WINDOWS = r"C:\Program Files\Tailscale\tailscale.exe"
+LIVE_PORT = 8100  # not 8000: the dev server must never be behind a tunnel
 
 
 def find_cloudflared() -> str:
@@ -128,9 +136,66 @@ class Tunnel:
             time.sleep(0.5)
         return self.url is not None
 
+    def alive(self) -> bool:
+        return self.process.poll() is None
+
     def stop(self) -> None:
         if self.process.poll() is None:
             self.process.terminate()
+
+
+class Funnel:
+    """Tailscale Funnel: https://<pc>.<tailnet>.ts.net -> 127.0.0.1:<port>."""
+
+    def __init__(self, port: int):
+        self.tailscale = self._find()
+        self.port = port
+        self.registered = threading.Event()
+        self.url: str | None = None
+
+    @staticmethod
+    def _find() -> str:
+        for candidate in (os.getenv("TAILSCALE"), shutil.which("tailscale"), TAILSCALE_WINDOWS):
+            if candidate and Path(candidate).exists():
+                return candidate
+        raise GoLiveError("Tailscale not found. Install it from https://tailscale.com/download "
+                          "or use --tunnel cloudflare.")
+
+    def _run(self, *args: str, timeout: int = 40) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [self.tailscale, *args], capture_output=True, text=True, timeout=timeout,
+            encoding="utf-8", errors="replace",
+        )
+
+    def start(self) -> "Funnel":
+        status = self._run("status", "--json")
+        if status.returncode != 0:
+            raise GoLiveError("Tailscale is not running or not signed in. Open Tailscale and "
+                              "sign in, then try again.")
+        dns_name = json.loads(status.stdout).get("Self", {}).get("DNSName", "").rstrip(".")
+        if not dns_name:
+            raise GoLiveError("Tailscale did not report this PC's name. Is it signed in?")
+        try:
+            result = self._run("funnel", "--bg", str(self.port))
+        except subprocess.TimeoutExpired:
+            raise GoLiveError("Funnel is waiting for approval: run `tailscale funnel "
+                              f"{self.port}` once and open the link it prints.")
+        if result.returncode != 0 or "not enabled" in (result.stdout + result.stderr):
+            raise GoLiveError("Tailscale Funnel could not start:\n" + result.stdout + result.stderr)
+        self.url = f"https://{dns_name}"
+        self.registered.set()
+        return self
+
+    def alive(self) -> bool:
+        return True
+
+    def stop(self) -> None:
+        # Switch the public address off so nothing stays exposed.
+        try:
+            self._run("funnel", "--https=443", "off", timeout=20)
+            print("Tailscale Funnel switched off.")
+        except Exception as e:
+            print(f"Could not switch Funnel off ({e}); run: tailscale funnel --https=443 off")
 
 
 def start_tunnel(port: int, attempts: int = 3) -> Tunnel:
@@ -171,23 +236,28 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--tunnel", choices=["tailscale", "cloudflare"], default="tailscale")
+    parser.add_argument("--port", type=int, default=LIVE_PORT)
     parser.add_argument("--no-publish", action="store_true", help="do not update Remote Config")
     args = parser.parse_args()
 
     server: subprocess.Popen | None = None
-    tunnel: Tunnel | None = None
+    tunnel: Tunnel | Funnel | None = None
     try:
-        print("Starting the server in live mode...")
+        print(f"Starting the server in live mode on port {args.port}...")
         server = start_server(args.port)
-        print("Opening the Cloudflare tunnel...")
-        tunnel = start_tunnel(args.port)
+        if args.tunnel == "tailscale":
+            print("Opening Tailscale Funnel...")
+            tunnel = Funnel(args.port).start()
+        else:
+            print("Opening the Cloudflare tunnel...")
+            tunnel = start_tunnel(args.port)
+            # Check only after Cloudflare has the tunnel: asking for a brand-new
+            # name too early makes Windows cache "not found" for minutes.
+            if not tunnel.registered.wait(60):
+                raise GoLiveError("cloudflared did not connect to Cloudflare. Check the internet.")
+            time.sleep(5)
         url = tunnel.url
-        # Check only after Cloudflare has the tunnel: asking for a brand-new
-        # name too early makes Windows cache "not found" for minutes.
-        if not tunnel.registered.wait(60):
-            raise GoLiveError("cloudflared did not connect to Cloudflare. Check the internet.")
-        time.sleep(5)
         if wait_for(f"{url}/health", 90):
             print(f"\nPingMe is live at {url}\n")
         else:
@@ -196,7 +266,7 @@ def main() -> None:
         if not args.no_publish:
             publish(url)
         print("Press Ctrl+C to stop.")
-        while server.poll() is None and tunnel.process.poll() is None:
+        while server.poll() is None and tunnel.alive():
             time.sleep(1)
         print("The server or the tunnel stopped.")
     except GoLiveError as e:
