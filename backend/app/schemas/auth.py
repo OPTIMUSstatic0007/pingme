@@ -16,6 +16,13 @@ class TokenResponse(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
+    # True the first time a Google account signs in (the app can then ask
+    # the user to pick a username).
+    is_new_user: bool = False
+
+
+class GoogleLoginRequest(BaseModel):
+    id_token: str = Field(min_length=1, max_length=8192)
 
 
 class MessageResponse(BaseModel):

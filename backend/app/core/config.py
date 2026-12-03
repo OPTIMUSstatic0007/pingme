@@ -60,6 +60,11 @@ class Settings(BaseSettings):
     # service-account JSON. Keep that file outside the repo. Empty = push off.
     FIREBASE_CREDENTIALS_FILE: str = ""
 
+    # Google sign-in: OAuth client IDs whose ID tokens we accept (JSON list).
+    # Use the "Web client" ID from google-services.json (client_type 3); the
+    # app passes it as serverClientId. Empty = Google sign-in off.
+    GOOGLE_CLIENT_IDS: list[str] = []
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
         extra="ignore",
