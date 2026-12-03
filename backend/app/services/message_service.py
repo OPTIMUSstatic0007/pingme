@@ -31,6 +31,14 @@ class MessageService:
         )
         return await self.message_repository.create(message)
 
+    async def recipient_of(self, conversation_id: UUID, sender_id: UUID) -> UUID | None:
+        conversation = await self.conversation_repository.get_by_id(conversation_id)
+        if conversation is None:
+            return None
+        if conversation.participant_1_id == sender_id:
+            return conversation.participant_2_id
+        return conversation.participant_1_id
+
     async def get_messages(self, conversation_id: UUID, user_id: UUID) -> Sequence[Message]:
         conversation = await self.conversation_repository.get_by_id(conversation_id)
         if not conversation:

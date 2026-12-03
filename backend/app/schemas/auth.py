@@ -24,3 +24,8 @@ class MessageResponse(BaseModel):
 
 class RefreshTokenRequest(BaseModel):
     refresh_token: str = Field(min_length=1, max_length=2048)
+
+
+class LogoutRequest(RefreshTokenRequest):
+    # This phone's push token, so it stops getting pushes for the account.
+    device_token: str | None = Field(default=None, max_length=4096)

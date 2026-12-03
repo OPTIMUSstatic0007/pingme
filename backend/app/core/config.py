@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     TURN_PASSWORD: str = ""
     TURN_CREDENTIAL_TTL_SECONDS: int = 12 * 60 * 60
 
+    # Push notifications (Firebase Cloud Messaging). Path to the Firebase
+    # service-account JSON. Keep that file outside the repo. Empty = push off.
+    FIREBASE_CREDENTIALS_FILE: str = ""
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
         extra="ignore",

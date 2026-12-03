@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.auth.router import router as auth_router
 from app.api.calls.router import router as calls_router
 from app.api.conversations.router import router as conversations_router
+from app.api.devices.router import router as devices_router
 from app.api.messages.router import router as messages_router
 from app.api.users.router import router as users_router
 from app.core.config import settings
@@ -43,6 +44,7 @@ app.include_router(auth_router)
 app.include_router(conversations_router)
 app.include_router(messages_router)
 app.include_router(calls_router)
+app.include_router(devices_router)
 app.include_router(websocket_router)
 
 
