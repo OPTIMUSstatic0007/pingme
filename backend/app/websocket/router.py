@@ -1,10 +1,40 @@
+"""
+WebRTC signaling relay.
+
+Secure route: /ws
+    Authenticate with the access token, either as a header
+        Authorization: Bearer <access token>
+    or, for clients that cannot set headers, as the first frame (within 10 s):
+        {"type": "auth", "token": "<access token>"}
+    The server replies {"from": "server", "type": "connected",
+    "payload": {"user_id": "<your id>"}} and then relays messages.
+
+Dev-only route: /ws/{user_id}
+    Exists only when ALLOW_INSECURE_DEV_WS=true. Trusts the ID in the URL.
+"""
+
+import asyncio
 import json
 import logging
 
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from app.websocket.connection_manager import manager
+
+from app.core.config import settings
+from app.core.dependencies import user_from_access_token
+from app.core.rate_limit import limiter
+from app.database.session import AsyncSessionLocal
 from app.schemas.signaling import SignalingMessage
+from app.websocket.connection_manager import manager
+from app.websocket.events import (
+    AUTH_TIMEOUT_SECONDS,
+    CLOSE_MESSAGE_TOO_BIG,
+    CLOSE_POLICY_VIOLATION,
+    CLOSE_UNAUTHORIZED,
+    CLOSE_UNSUPPORTED_DATA,
+    WS_MESSAGE_LIMIT,
+    WS_MESSAGE_WINDOW_SECONDS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -13,84 +43,134 @@ router = APIRouter(
 )
 
 
-@router.websocket("/ws/{user_id}")
-async def websocket_endpoint(websocket: WebSocket, user_id: str):
+async def _user_id_for_token(token: str) -> str | None:
+    async with AsyncSessionLocal() as db:
+        try:
+            user = await user_from_access_token(token, db)
+        except HTTPException:
+            return None
+    return str(user.id)
+
+
+def _bearer_token(websocket: WebSocket) -> str | None:
+    header = websocket.headers.get("authorization", "")
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() == "bearer" and token:
+        return token.strip()
+    return None
+
+
+async def _token_from_first_frame(websocket: WebSocket) -> str | None:
+    try:
+        raw = await asyncio.wait_for(websocket.receive_text(), timeout=AUTH_TIMEOUT_SECONDS)
+        data = json.loads(raw)
+    except (asyncio.TimeoutError, json.JSONDecodeError, RuntimeError, WebSocketDisconnect):
+        return None
+    if isinstance(data, dict) and data.get("type") == "auth" and isinstance(data.get("token"), str):
+        return data["token"]
+    return None
+
+
+@router.websocket("/ws")
+async def secure_websocket_endpoint(websocket: WebSocket):
+    header_token = _bearer_token(websocket)
+
+    if header_token is not None:
+        user_id = await _user_id_for_token(header_token)
+        if user_id is None:
+            # Reject the handshake itself.
+            await websocket.close(code=CLOSE_UNAUTHORIZED)
+            return
+        await manager.connect(user_id, websocket)
+    else:
+        await websocket.accept()
+        token = await _token_from_first_frame(websocket)
+        user_id = await _user_id_for_token(token) if token else None
+        if user_id is None:
+            await websocket.close(code=CLOSE_UNAUTHORIZED, reason="authentication required")
+            return
+        await manager.connect(user_id, websocket, accept=False)
+
+    await websocket.send_json(
+        {"from": "server", "type": "connected", "payload": {"user_id": user_id}}
+    )
+    await _relay_loop(websocket, user_id)
+
+
+async def insecure_dev_websocket_endpoint(websocket: WebSocket, user_id: str):
     await manager.connect(user_id, websocket)
+    await _relay_loop(websocket, user_id)
+
+
+if settings.ALLOW_INSECURE_DEV_WS:
+    logger.warning(
+        "ALLOW_INSECURE_DEV_WS is on: /ws/{user_id} trusts the URL. Never use this in production."
+    )
+    router.add_api_websocket_route("/ws/{user_id}", insecure_dev_websocket_endpoint)
+
+
+async def _relay_loop(websocket: WebSocket, user_id: str) -> None:
     logger.info(
         f"connected user={user_id!r} client={websocket.client} "
-        f"extensions={websocket.headers.get('sec-websocket-extensions')!r} "
-        f"protocol={websocket.headers.get('sec-websocket-protocol')!r} "
         f"active={list(manager.active_connections.keys())}"
     )
     try:
         while True:
             event = await websocket.receive()
-            event_type = event["type"]
-            if event_type == "websocket.disconnect":
-                logger.info(
-                    f"peer-close user={user_id!r} "
-                    f"code={event.get('code')} reason={event.get('reason')!r}"
-                )
+            if event["type"] == "websocket.disconnect":
+                logger.info(f"peer-close user={user_id!r} code={event.get('code')}")
                 break
 
             text_data = event.get("text")
             if text_data is None:
-                binary_data = event.get("bytes")
-                logger.warning(
-                    f"unsupported-frame user={user_id!r} "
-                    f"type={event_type!r} binaryBytes="
-                    f"{len(binary_data) if binary_data is not None else None}"
-                )
-                await websocket.close(code=1003, reason="text JSON required")
+                logger.warning(f"unsupported binary frame from user={user_id!r}")
+                await websocket.close(code=CLOSE_UNSUPPORTED_DATA, reason="text JSON required")
                 break
 
-            logger.debug(
-                f"inbound-frame user={user_id!r} utf8Bytes="
-                f"{len(text_data.encode('utf-8'))}"
-            )
-            data = json.loads(text_data)
-            logger.debug(f"{user_id} sent: {data.get('type', '?')} -> {data.get('to', '?')}")
-            try:
-                signaling_msg = SignalingMessage(**data)
-                recipient_id = signaling_msg.to
+            if len(text_data.encode("utf-8")) > settings.WS_MAX_MESSAGE_BYTES:
+                logger.warning(f"oversized frame from user={user_id!r}")
+                await websocket.close(code=CLOSE_MESSAGE_TOO_BIG, reason="message too big")
+                break
 
-                if recipient_id in manager.active_connections:
-                    relay = {
-                        "from": user_id,
-                        "type": signaling_msg.type,
-                        "payload": signaling_msg.payload,
-                    }
-                    recipient = manager.active_connections[recipient_id]
-                    logger.debug(
-                        f"outbound-frame from={user_id!r} to={recipient_id!r} "
-                        f"utf8Bytes={len(json.dumps(relay, separators=(',', ':')).encode('utf-8'))}"
-                    )
-                    await recipient.send_json(relay)
-                    logger.debug(
-                        f"relay-complete type={signaling_msg.type} "
-                        f"from={user_id!r} to={recipient_id!r}"
-                    )
-                else:
-                    logger.info(
-                        f"Recipient '{recipient_id}' not connected. "
-                        f"Active: {list(manager.active_connections.keys())}"
-                    )
-            except ValidationError as e:
-                logger.warning(f"ValidationError from {user_id}: {e}")
-            except Exception as e:
-                logger.exception(
-                    f"Unexpected error processing message from {user_id}: {e}"
-                )
+            if settings.RATE_LIMIT_ENABLED and limiter.hit(
+                f"ws:{user_id}", WS_MESSAGE_LIMIT, WS_MESSAGE_WINDOW_SECONDS
+            ):
+                logger.warning(f"rate limit hit by user={user_id!r}")
+                await websocket.close(code=CLOSE_POLICY_VIOLATION, reason="too many messages")
+                break
+
+            await _relay(user_id, text_data)
     except WebSocketDisconnect as exc:
-        logger.info(
-            f"websocket-disconnect exception user={user_id!r} "
-            f"code={exc.code} reason={exc.reason!r}"
-        )
-    except Exception as e:
-        logger.exception(f"{user_id} connection error: {e}")
+        logger.info(f"websocket-disconnect user={user_id!r} code={exc.code}")
+    except Exception:
+        logger.exception(f"connection error for user={user_id!r}")
     finally:
         removed = manager.disconnect(user_id, websocket)
         logger.info(
             f"cleanup user={user_id!r} removed={removed} "
             f"active={list(manager.active_connections.keys())}"
         )
+
+
+async def _relay(sender_id: str, text_data: str) -> None:
+    try:
+        message = SignalingMessage(**json.loads(text_data))
+    except (json.JSONDecodeError, TypeError, ValidationError) as e:
+        logger.warning(f"ignored invalid message from {sender_id!r}: {type(e).__name__}")
+        return
+
+    if message.to == sender_id:
+        return
+
+    recipient = manager.active_connections.get(message.to)
+    if recipient is None:
+        logger.info(f"recipient {message.to!r} not connected")
+        return
+
+    try:
+        await recipient.send_json(
+            {"from": sender_id, "type": message.type, "payload": message.payload}
+        )
+        logger.debug(f"relayed {message.type} from={sender_id!r} to={message.to!r}")
+    except Exception:
+        logger.exception(f"failed to relay {message.type} to {message.to!r}")

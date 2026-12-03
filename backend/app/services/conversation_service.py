@@ -1,49 +1,67 @@
 from typing import Sequence
 from uuid import UUID
 
+from sqlalchemy.exc import IntegrityError
+
 from app.models.conversation import Conversation
 from app.repositories.conversation_repository import ConversationRepository
+from app.repositories.user_repository import UserRepository
+
+
+def ordered_pair(user_a: UUID, user_b: UUID) -> tuple[UUID, UUID]:
+    """Participants are stored smaller UUID first (matches the DB check constraint)."""
+    return (user_a, user_b) if user_a < user_b else (user_b, user_a)
+
+
+def is_participant(conversation: Conversation, user_id: UUID) -> bool:
+    return user_id in (conversation.participant_1_id, conversation.participant_2_id)
 
 
 class ConversationService:
     def __init__(
         self,
         conversation_repository: ConversationRepository,
+        user_repository: UserRepository | None = None,
     ):
         self.conversation_repository = conversation_repository
+        self.user_repository = user_repository
 
-    async def create_conversation(
-        self, user1_id: UUID | str, user2_id: UUID | str
-    ) -> Conversation:
-        if str(user1_id) == str(user2_id):
+    async def create_conversation(self, user1_id: UUID, user2_id: UUID) -> Conversation:
+        if user1_id == user2_id:
             raise ValueError("Cannot create a conversation with yourself")
 
-        existing = await self.conversation_repository.find_between_users(
-            user1_id, user2_id
-        )
+        if self.user_repository is not None:
+            other = await self.user_repository.get_by_id(user2_id)
+            if other is None or not other.is_active:
+                raise LookupError("User not found")
+
+        first, second = ordered_pair(user1_id, user2_id)
+
+        existing = await self.conversation_repository.find_between_users(first, second)
         if existing:
             return existing
 
-        conversation = Conversation(
-            participant_1_id=user1_id,
-            participant_2_id=user2_id,
-        )
-        return await self.conversation_repository.create(conversation)
+        try:
+            return await self.conversation_repository.create(
+                Conversation(participant_1_id=first, participant_2_id=second)
+            )
+        except IntegrityError:
+            # Another request created it at the same moment; use that one.
+            await self.conversation_repository.rollback()
+            existing = await self.conversation_repository.find_between_users(first, second)
+            if existing is None:
+                raise
+            return existing
 
-    async def get_conversation(
-        self, conversation_id: UUID | str, user_id: UUID | str
-    ) -> Conversation:
+    async def get_conversation(self, conversation_id: UUID, user_id: UUID) -> Conversation:
         conversation = await self.conversation_repository.get_by_id(conversation_id)
         if not conversation:
-            raise ValueError("Conversation not found")
-        
-        if (
-            str(conversation.participant_1_id) != str(user_id)
-            and str(conversation.participant_2_id) != str(user_id)
-        ):
-            raise ValueError("Not a participant in this conversation")
-            
+            raise LookupError("Conversation not found")
+
+        if not is_participant(conversation, user_id):
+            raise PermissionError("Not a participant in this conversation")
+
         return conversation
 
-    async def list_conversations(self, user_id: UUID | str) -> Sequence[Conversation]:
+    async def list_conversations(self, user_id: UUID) -> Sequence[Conversation]:
         return await self.conversation_repository.list_for_user(user_id)

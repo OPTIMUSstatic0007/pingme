@@ -5,11 +5,12 @@ from uuid import UUID, uuid4
 from sqlalchemy import Boolean, DateTime, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.time import utcnow
+from app.database.base import Base
+
 if TYPE_CHECKING:
     from app.models.conversation import Conversation
     from app.models.message import Message
-
-from app.database.base import Base
 
 
 class User(Base):
@@ -47,26 +48,30 @@ class User(Base):
     )
 
     created_at: Mapped[datetime] = mapped_column(
-        DateTime,
-        default=datetime.utcnow,
+        DateTime(timezone=True),
+        default=utcnow,
     )
 
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime,
-        default=datetime.utcnow,
-        onupdate=datetime.utcnow,
+        DateTime(timezone=True),
+        default=utcnow,
+        onupdate=utcnow,
     )
 
+    # Read-only views; Conversation and Message own the foreign keys.
     conversations_as_user1: Mapped[List["Conversation"]] = relationship(
         "Conversation",
         foreign_keys="Conversation.participant_1_id",
+        viewonly=True,
     )
 
     conversations_as_user2: Mapped[List["Conversation"]] = relationship(
         "Conversation",
         foreign_keys="Conversation.participant_2_id",
+        viewonly=True,
     )
 
     messages: Mapped[List["Message"]] = relationship(
         "Message",
+        viewonly=True,
     )

@@ -40,7 +40,7 @@ def test_register_rejects_duplicate_email(client):
 def test_login_rejects_wrong_password(client):
     user, _ = register_and_login(client)
     response = client.post("/auth/login", json={"email": user["email"], "password": "wrong-pass"})
-    assert response.status_code == 400
+    assert response.status_code == 401
 
 
 def test_me_returns_current_user(client):

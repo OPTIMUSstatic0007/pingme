@@ -6,6 +6,7 @@ from sqlalchemy import Boolean, DateTime, ForeignKey, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.time import utcnow
 from app.database.base import Base
 
 if TYPE_CHECKING:
@@ -43,8 +44,8 @@ class Message(Base):
     )
 
     created_at: Mapped[datetime] = mapped_column(
-        DateTime,
-        default=datetime.utcnow,
+        DateTime(timezone=True),
+        default=utcnow,
     )
 
     conversation: Mapped["Conversation"] = relationship(

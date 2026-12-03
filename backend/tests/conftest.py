@@ -30,11 +30,27 @@ os.environ["DATABASE_URL"] = (
 )
 os.environ["SECRET_KEY"] = "test-secret-key-only-for-pytest-0123456789abcdef"
 os.environ["ALGORITHM"] = "HS256"
+os.environ["RATE_LIMIT_ENABLED"] = "true"
+os.environ["ALLOW_INSECURE_DEV_WS"] = "false"
 
 requires_db = pytest.mark.skipif(
     TEST_DATABASE_URL is None,
     reason="set TEST_DATABASE_URL to run database tests",
 )
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limits():
+    from app.core.rate_limit import limiter, login_lockout
+
+    limiter.reset()
+    login_lockout.reset()
+    yield
+
+
+def sync_db_url() -> str:
+    """Plain psycopg URL for tests that poke the database directly."""
+    return TEST_DATABASE_URL.replace("postgresql+psycopg://", "postgresql://")
 
 
 @pytest.fixture(scope="session")

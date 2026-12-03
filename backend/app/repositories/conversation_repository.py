@@ -17,6 +17,9 @@ class ConversationRepository:
         await self.db.refresh(conversation)
         return conversation
 
+    async def rollback(self) -> None:
+        await self.db.rollback()
+
     async def get_by_id(self, conversation_id: UUID | str) -> Conversation | None:
         result = await self.db.execute(
             select(Conversation).where(Conversation.id == conversation_id)

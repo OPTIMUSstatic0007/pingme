@@ -55,6 +55,8 @@ flutter run
 
 Set your PC's LAN IP in `mobile/lib/core/app_config.dart` (`signalingHost`) so the phone can reach the backend.
 
+The current call test screen connects to `/ws/<userId>` without logging in. That route is off by default. For local testing only, set `ALLOW_INSECURE_DEV_WS=true` in `backend/.env`. The secure route is `/ws` with an access token (see [backend/README.md](backend/README.md#signaling-messages)).
+
 ## Tests
 
 ```bash

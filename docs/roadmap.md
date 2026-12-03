@@ -4,7 +4,7 @@ PingMe is an app-to-app calling and messaging app. The core use case: a person w
 
 **Budget rule for V1: zero spend.** Everything in V1 runs on free tiers or on our own server. Anything that needs paid storage or paid accounts moves to V2.
 
-_Last updated: 3 Dec 2026_
+_Last updated: 3 Dec 2026 (Phase 1)_
 
 ---
 
@@ -55,24 +55,26 @@ Goal: anyone can clone the repo and run it.
 
 Goal: no one can pretend to be another user, read others' data, or crash the server.
 
-- [ ] **WebSocket auth**: client sends JWT on connect (`/ws?token=...`); server takes the user ID from the token, never from the URL
-- [ ] `mark_message_read`: only a participant (the recipient) can mark a message read
-- [ ] Unique constraint on the conversation pair (store smaller UUID first) to stop duplicates
-- [ ] `POST /auth/refresh` with **refresh token rotation** (old token revoked on every use; reuse of a revoked token revokes the whole family)
-- [ ] `POST /auth/logout` (revoke refresh token, remove device push token)
-- [ ] `type` claim in JWTs (`access` / `refresh`) so a refresh token cannot be used as an access token
-- [ ] Use `REFRESH_TOKEN_EXPIRE_DAYS` from config (currently hardcoded 30)
-- [ ] Reject `is_active = false` users at login and token check
-- [ ] Message `content` limits (1 to 4000 chars), payload size limit on WebSocket frames
-- [ ] Wrap `json.loads` on the socket so bad frames don't kill the connection
-- [ ] Rate limiting (`slowapi`): login, register, message send, call invites
-- [ ] Account lockout / slowdown after repeated failed logins
-- [ ] Timezone-aware timestamps everywhere (`DateTime(timezone=True)`)
-- [ ] Fix overlapping SQLAlchemy relationships (User/Conversation/Message), SQLAlchemy warns about them
-- [ ] CORS locked to known origins
-- [ ] Production runs only on HTTPS / WSS (TLS via Let's Encrypt, free)
-- [ ] Secrets only in `.env` on the server, never in git; strong random `SECRET_KEY`
-- [ ] Security tests for each item above (pytest)
+- [x] **WebSocket auth**: `/ws` takes the access token (header or first frame); the user ID comes from the token, never the URL
+- [x] Old `/ws/{user_id}` kept only behind `ALLOW_INSECURE_DEV_WS` (off by default) until the app has login
+- [ ] Mobile app switches to `/ws` with a token (needs the login screen, Phase 5)
+- [x] `mark_message_read`: only the recipient can mark a message read
+- [x] Unique constraint on the conversation pair (smaller UUID first); existing duplicates merged
+- [x] `POST /auth/refresh` with **refresh token rotation** and reuse detection (token families)
+- [x] `POST /auth/logout` (revokes the session; push token removal comes with Phase 3)
+- [x] `type` claim in JWTs (`access` / `refresh`) plus `jti`
+- [x] Use `REFRESH_TOKEN_EXPIRE_DAYS` from config
+- [x] Reject `is_active = false` users at login, refresh and token check
+- [x] Message `content` limits (1 to 4000 chars), 64 KB WebSocket frame limit
+- [x] Bad JSON on the socket is ignored instead of killing the connection
+- [x] Rate limiting (in-memory): register, login, refresh, logout, message send, new conversations, WebSocket messages
+- [x] Login lockout: 5 failures per email + IP in 15 minutes
+- [x] Timezone-aware timestamps everywhere (`timestamptz`)
+- [x] Fix overlapping SQLAlchemy relationships
+- [x] CORS locked to `CORS_ORIGINS` (empty by default)
+- [x] `SECRET_KEY` must be 32+ random characters
+- [ ] Production runs only on HTTPS / WSS (comes with Cloudflare Tunnel, Phase 8)
+- [x] Security tests for each item above (39 backend tests)
 
 ## Phase 2: Finish calling
 
