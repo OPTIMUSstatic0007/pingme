@@ -4,7 +4,7 @@ PingMe is an app-to-app calling and messaging app. The core use case: a person w
 
 **Budget rule for V1: zero spend.** Everything in V1 runs on free tiers or on our own server. Anything that needs paid storage or paid accounts moves to V2.
 
-_Last updated: 3 Dec 2026 (call screens)_
+_Last updated: 3 Dec 2026 (chats saved on the phone)_
 
 ---
 
@@ -141,7 +141,8 @@ Server side (done):
 App side:
 - [x] Offline queue on the phone (messages typed without Wi-Fi send when it returns; same client_id so no duplicates)
 - [x] Auto reconnect with backoff (1 s to 30 s); "Waiting for Wi-Fi" banner with the number of waiting messages
-- [ ] Local message cache on the phone (SQLite / `drift`) so chats open instantly offline and the queue survives an app restart
+- [x] Chats saved on the phone (JSON file per account, latest 200 messages per chat, written atomically) so they open instantly and offline; the outbox survives an app restart; deleted on sign-out
+- [x] App opens offline with the saved profile instead of the login screen
 
 Later:
 - [ ] Online / last seen (with a privacy toggle)
