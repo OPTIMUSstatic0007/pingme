@@ -41,6 +41,21 @@ class Settings(BaseSettings):
 
     WS_MAX_MESSAGE_BYTES: int = 64 * 1024
 
+    # Calls
+    # Unanswered calls become "missed" after this many seconds.
+    CALL_RING_TIMEOUT_SECONDS: int = 45
+
+    # ICE servers handed to the app by GET /calls/ice-servers (JSON lists).
+    STUN_URLS: list[str] = ["stun:stun.l.google.com:19302"]
+    TURN_URLS: list[str] = []
+    # Option 1, own coturn (use-auth-secret): the same secret as coturn's
+    # static-auth-secret. The backend then hands out short-lived credentials.
+    TURN_SECRET: str = ""
+    # Option 2, hosted free TURN (Metered, ExpressTURN): their static login.
+    TURN_USERNAME: str = ""
+    TURN_PASSWORD: str = ""
+    TURN_CREDENTIAL_TTL_SECONDS: int = 12 * 60 * 60
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
         extra="ignore",

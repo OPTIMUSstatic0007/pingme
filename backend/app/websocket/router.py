@@ -25,6 +25,7 @@ from app.core.dependencies import user_from_access_token
 from app.core.rate_limit import limiter
 from app.database.session import AsyncSessionLocal
 from app.schemas.signaling import SignalingMessage
+from app.websocket.call_tracker import CallTracker
 from app.websocket.connection_manager import manager
 from app.websocket.events import (
     AUTH_TIMEOUT_SECONDS,
@@ -40,6 +41,34 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(
     tags=["Websocket"],
+)
+
+
+async def send_to_user(user_id: str, message: dict) -> bool:
+    websocket = manager.active_connections.get(user_id)
+    if websocket is None:
+        return False
+    try:
+        await websocket.send_json(message)
+        return True
+    except Exception:
+        logger.exception(f"failed to send {message.get('type')} to {user_id!r}")
+        return False
+
+
+_background_tasks: set[asyncio.Task] = set()
+
+
+def _run_detached(coro) -> None:
+    """Run cleanup to completion even if the calling handler is cancelled."""
+    task = asyncio.ensure_future(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+call_tracker = CallTracker(
+    send=send_to_user,
+    is_online=lambda user_id: user_id in manager.active_connections,
 )
 
 
@@ -146,6 +175,11 @@ async def _relay_loop(websocket: WebSocket, user_id: str) -> None:
         logger.exception(f"connection error for user={user_id!r}")
     finally:
         removed = manager.disconnect(user_id, websocket)
+        if removed:
+            # Only when this was the user's current connection; a reconnect
+            # that replaced it keeps the call going. Runs as its own task so
+            # the peer is still told even if this handler is being cancelled.
+            _run_detached(call_tracker.on_disconnect(user_id))
         logger.info(
             f"cleanup user={user_id!r} removed={removed} "
             f"active={list(manager.active_connections.keys())}"
@@ -162,15 +196,13 @@ async def _relay(sender_id: str, text_data: str) -> None:
     if message.to == sender_id:
         return
 
-    recipient = manager.active_connections.get(message.to)
-    if recipient is None:
-        logger.info(f"recipient {message.to!r} not connected")
+    if not await call_tracker.on_message(sender_id, message):
         return
 
-    try:
-        await recipient.send_json(
-            {"from": sender_id, "type": message.type, "payload": message.payload}
-        )
+    delivered = await send_to_user(
+        message.to, {"from": sender_id, "type": message.type, "payload": message.payload}
+    )
+    if delivered:
         logger.debug(f"relayed {message.type} from={sender_id!r} to={message.to!r}")
-    except Exception:
-        logger.exception(f"failed to relay {message.type} to {message.to!r}")
+    else:
+        logger.info(f"recipient {message.to!r} not connected")
