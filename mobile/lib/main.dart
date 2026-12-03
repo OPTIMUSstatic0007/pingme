@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'core/server_discovery.dart';
 import 'screens/call_screen.dart';
 import 'screens/chat_list_screen.dart';
 import 'screens/login_screen.dart';
@@ -26,6 +27,8 @@ Future<void> main() async {
     await Firebase.initializeApp();
     FirebaseMessaging.onBackgroundMessage(firebaseBackgroundHandler);
     await FlutterCallkitIncoming.onBackgroundMessage(callkitBackgroundHandler);
+    // Public server address published by go_live.py (Cloudflare tunnel).
+    await ServerDiscovery.resolve();
   } catch (e) {
     debugPrint('[main] Firebase not configured, push off: $e');
   }
@@ -150,6 +153,8 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     WidgetsBinding.instance.addObserver(this);
     _startChats();
     _realtime.start();
+    // A restarted tunnel publishes a new address: follow it straight away.
+    if (widget.realtime == null) ServerDiscovery.listen(_realtime.reconnectNow);
     if (widget.realtime == null && PushService.available) {
       _push = PushService(widget.auth)..onCallAccepted = _acceptFromLockScreen;
       _push!.start().catchError((Object e) => debugPrint('[Shell] push start failed: $e'));

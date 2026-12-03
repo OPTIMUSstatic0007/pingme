@@ -78,6 +78,17 @@ class RealtimeService extends ChangeNotifier {
     if (!isConnected) await _connect();
   }
 
+  /// The server address changed: drop the old connection and connect again
+  /// right away instead of waiting for the next retry.
+  Future<void> reconnectNow() async {
+    if (!_running) return;
+    _retry?.cancel();
+    _attempt = 0;
+    await signaling.disconnect();
+    _setStatus(RealtimeStatus.offline);
+    await _connect();
+  }
+
   /// Send a frame; false when offline (the caller keeps it queued).
   bool sendFrame(Map<String, dynamic> frame) => isConnected && signaling.sendRaw(frame);
 

@@ -4,7 +4,7 @@ PingMe is an app-to-app calling and messaging app. The core use case: a person w
 
 **Budget rule for V1: zero spend.** Everything in V1 runs on free tiers or on our own server. Anything that needs paid storage or paid accounts moves to V2.
 
-_Last updated: 3 Dec 2026 (chats saved on the phone)_
+_Last updated: 3 Dec 2026 (live through Cloudflare Tunnel)_
 
 ---
 
@@ -206,7 +206,9 @@ Chosen setup: the backend runs on our own PC, and Cloudflare Tunnel gives it a p
 
 - [ ] Install `cloudflared` as a Windows service so the tunnel starts with the PC
 - [ ] `docker compose` stack set to restart automatically (`restart: unless-stopped` is already set)
-- [ ] App config points at the tunnel URL (`wss://`) instead of the LAN IP
+- [x] `backend/scripts/go_live.py`: live-mode server + quick tunnel + publish the address to Firebase Remote Config (`server_url`)
+- [x] App finds the server through Remote Config (`wss://…trycloudflare.com`) and follows a new address while running
+- [x] Verified end to end on the emulator over the public internet, including a tunnel restart
 - [ ] Short-lived TURN credentials served by the backend, never hardcoded in the app
 - [ ] Windows: stop the PC from sleeping, auto-login or run Docker at boot, Windows Update active hours set
 - [ ] Note the limits: if the PC is off, asleep or loses power, PingMe is down

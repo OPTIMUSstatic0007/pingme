@@ -17,6 +17,26 @@
 class AppConfig {
   AppConfig._(); // non-instantiable
 
+  /// True when the build was given --dart-define=SIGNALING_HOST=...; that
+  /// always wins over the address published in Firebase Remote Config.
+  static const bool hostFromBuild = bool.hasEnvironment('SIGNALING_HOST');
+
+  /// Public server address found at runtime (e.g. the Cloudflare tunnel,
+  /// published by backend/scripts/go_live.py). Null = use the build values.
+  static Uri? _serverUrl;
+
+  /// Use [url] (an https:// address) as the server. Returns false if invalid.
+  static bool useServerUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || !(uri.scheme == 'https' || uri.scheme == 'http') || uri.host.isEmpty) {
+      return false;
+    }
+    _serverUrl = uri;
+    return true;
+  }
+
+  static Uri? get serverUrl => _serverUrl;
+
   /// Host of the FastAPI server. The default 10.0.2.2 is how an Android
   /// emulator reaches the PC it runs on.
   static const String signalingHost = String.fromEnvironment(
@@ -39,6 +59,11 @@ class AppConfig {
   /// Full WebSocket base URL (without the `/ws/...` path). The port is left
   /// out when it is the default for the scheme (80 for ws, 443 for wss).
   static String get signalingServerUrl {
+    final runtime = _serverUrl;
+    if (runtime != null) {
+      final scheme = runtime.scheme == 'https' ? 'wss' : 'ws';
+      return '$scheme://${runtime.host}${runtime.hasPort ? ':${runtime.port}' : ''}';
+    }
     final defaultPort = signalingScheme == 'wss' ? 443 : 80;
     final port = signalingPort == defaultPort ? '' : ':$signalingPort';
     return '$signalingScheme://$signalingHost$port';
@@ -46,6 +71,10 @@ class AppConfig {
 
   /// REST API base URL: same host and port as signaling, http(s) scheme.
   static String get apiBaseUrl {
+    final runtime = _serverUrl;
+    if (runtime != null) {
+      return '${runtime.scheme}://${runtime.host}${runtime.hasPort ? ':${runtime.port}' : ''}';
+    }
     final scheme = signalingScheme == 'wss' ? 'https' : 'http';
     final defaultPort = scheme == 'https' ? 443 : 80;
     final port = signalingPort == defaultPort ? '' : ':$signalingPort';
