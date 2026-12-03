@@ -2,6 +2,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'screens/call_screen.dart';
 import 'screens/chat_list_screen.dart';
@@ -10,6 +11,7 @@ import 'services/auth/auth_service.dart';
 import 'services/call/call_controller.dart';
 import 'services/call/call_media.dart';
 import 'services/chat/chat_api.dart';
+import 'services/chat/chat_cache.dart';
 import 'services/chat/chat_store.dart';
 import 'services/push/push_service.dart';
 import 'services/realtime/realtime_service.dart';
@@ -103,9 +105,13 @@ class SignedInShell extends StatefulWidget {
     this.chatApi,
     this.realtime,
     this.createMedia,
+    this.chatCache,
   });
 
   final AuthService auth;
+
+  /// Injected in tests; the app stores chats in a file on the phone.
+  final ChatCache? chatCache;
 
   /// Injected in tests.
   final ChatApi? chatApi;
@@ -116,7 +122,7 @@ class SignedInShell extends StatefulWidget {
   State<SignedInShell> createState() => _SignedInShellState();
 }
 
-class _SignedInShellState extends State<SignedInShell> {
+class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserver {
   late final RealtimeService _realtime = widget.realtime ?? RealtimeService(auth: widget.auth);
   late final ChatStore _store = ChatStore(
     api: widget.chatApi ?? RestChatApi(widget.auth),
@@ -141,12 +147,32 @@ class _SignedInShellState extends State<SignedInShell> {
     _realtime.callHandler = _calls.handleMessage;
     _realtime.onConnected = _store.flushOutbox;
     _calls.addListener(_showCallScreenWhenNeeded);
-    _store.loadConversations();
+    WidgetsBinding.instance.addObserver(this);
+    _startChats();
     _realtime.start();
     if (widget.realtime == null && PushService.available) {
       _push = PushService(widget.auth)..onCallAccepted = _acceptFromLockScreen;
       _push!.start().catchError((Object e) => debugPrint('[Shell] push start failed: $e'));
     }
+  }
+
+  /// Saved chats first (instant, works offline), then the server's.
+  Future<void> _startChats() async {
+    try {
+      final cache = widget.chatCache ??
+          FileChatCache(await getApplicationDocumentsDirectory(), widget.auth.user!.id);
+      _store.attachCache(cache);
+      await _store.restore();
+    } catch (e) {
+      debugPrint('[Shell] chat cache unavailable: $e');
+    }
+    if (mounted) await _store.loadConversations();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Android may kill a backgrounded app without warning: save first.
+    if (state == AppLifecycleState.paused) _store.saveNow();
   }
 
   /// Open the call screen for any new call, wherever the user is in the app.
@@ -171,12 +197,14 @@ class _SignedInShellState extends State<SignedInShell> {
   }
 
   Future<void> _signOut() async {
+    await _store.clearCache(); // no messages left on the phone after sign-out
     await _realtime.stop();
     await widget.auth.signOut(deviceToken: _push?.token);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _calls.removeListener(_showCallScreenWhenNeeded);
     _calls.dispose();
     _push?.dispose();

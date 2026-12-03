@@ -9,6 +9,7 @@ import 'package:pingme/screens/login_screen.dart';
 import 'package:pingme/services/auth/auth_service.dart';
 import 'package:pingme/services/call/call_controller.dart';
 import 'package:pingme/services/chat/chat_api.dart';
+import 'package:pingme/services/chat/chat_cache.dart';
 import 'package:pingme/services/chat/chat_models.dart';
 import 'package:pingme/services/chat/chat_store.dart';
 import 'package:pingme/services/realtime/realtime_service.dart';
@@ -85,6 +86,7 @@ void main() {
         chatApi: FakeChatApi(),
         realtime: OfflineRealtime(auth),
         createMedia: () => throw UnimplementedError(),
+        chatCache: MemoryChatCache(),
       ),
     ));
     await tester.pumpAndSettle();
@@ -157,6 +159,7 @@ void main() {
         chatApi: FakeChatApi(),
         realtime: realtime,
         createMedia: () => throw UnimplementedError(),
+        chatCache: MemoryChatCache(),
       ),
     ));
     await tester.pumpAndSettle();
