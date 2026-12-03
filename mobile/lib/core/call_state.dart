@@ -1,20 +1,27 @@
-/// Call invitation state machine for Sprint 7.1.
+/// Call lifecycle state machine — Sprint 7.3.
 ///
-/// Tracks the lifecycle of a call invitation *before* WebRTC negotiation
-/// begins. The existing SDP/ICE flow only starts after both sides reach
-/// [inCall].
+/// Progression:
+///   idle → calling → connecting → connected → idle
+///   idle → incoming → connecting → connected → idle
+///
+/// Sprint 7.1 introduced idle / outgoing / incoming / inCall.
+/// Sprint 7.3 renames `outgoing` → `calling` and splits `inCall` into
+/// `connecting` (WebRTC negotiation) and `connected` (media flowing).
 enum CallState {
-  /// Default — no call invitation in progress.
+  /// No call in progress. Default state.
   idle,
 
-  /// Caller has sent a `call` message and is waiting for `accept` or `reject`.
-  outgoing,
+  /// Local user sent a call invitation. Waiting for accept/reject.
+  calling,
 
-  /// Receiver has received a `call` message and is deciding whether to
-  /// accept or reject.
+  /// Remote user sent a call invitation. Waiting for local decision.
   incoming,
 
-  /// Both sides have agreed (`accept` exchanged). The existing WebRTC
-  /// offer/answer/ICE flow is now in progress or completed.
-  inCall,
+  /// Call accepted. WebRTC offer/answer/ICE negotiation in progress.
+  /// Media is not yet flowing.
+  connecting,
+
+  /// PeerConnection is connected and media is flowing.
+  /// Timer starts here. Mute and speaker controls are active.
+  connected,
 }
