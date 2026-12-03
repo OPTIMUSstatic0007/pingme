@@ -29,6 +29,8 @@ venv/
 # =========================
 mobile/.dart_tool/
 mobile/build/
+mobile/android/build/
+mobile/android/app/build/
 mobile/.flutter-plugins
 mobile/.flutter-plugins-dependencies
 mobile/.packages

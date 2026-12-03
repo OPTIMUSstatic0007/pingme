@@ -6,7 +6,7 @@ sends an SDP-shaped offer from client1 to client2, and checks
 whether the message is relayed.
 
 Usage:
-    python ws_test.py
+    python backend/scripts/ws_relay_test.py
 
 Requires: pip install websockets
 The server must be running on localhost:8000.
