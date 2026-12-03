@@ -62,6 +62,18 @@ The app opens on a login screen: **Continue with Google**. Debug builds also sho
 
 Google sign-in and push need `mobile/android/app/google-services.json` (git-ignored; keep a copy outside the repo) and `GOOGLE_CLIENT_IDS` in `backend/.env`. See [backend/README.md](backend/README.md#google-sign-in).
 
+## Going live (phones outside your Wi-Fi)
+
+```bash
+python backend/scripts/go_live.py
+```
+
+This starts the server in live mode (reachable only through the tunnel, dev-only routes off), opens a free Cloudflare quick tunnel, and publishes its `https://….trycloudflare.com` address to Firebase Remote Config as `server_url`. The app reads that address at startup and follows it while running, so after a restart (new address) open apps reconnect by themselves within seconds. Needs `cloudflared` installed and `FIREBASE_CREDENTIALS_FILE` in `backend/.env`. Ctrl+C stops everything.
+
+Apps built with `--dart-define=SIGNALING_HOST=…` keep using that host instead (handy for Wi-Fi-only testing).
+
+The PC has to stay on and awake while people use PingMe. Calls between very different networks may later need a TURN relay (`TURN_URLS` in `backend/.env`).
+
 ## Tests
 
 ```bash
