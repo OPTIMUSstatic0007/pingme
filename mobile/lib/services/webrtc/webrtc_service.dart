@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 /// Sprint 6.2 — RTCPeerConnection foundation.
 /// Sprint 6.3 — SDP Offer/Answer creation and negotiation.
 /// Sprint 6.4 — ICE Candidate exchange and connectivity establishment.
+/// Sprint 7.3 — Mute/unmute, speaker toggle, connection state callback.
 ///
 /// Responsibilities:
 ///  - Request microphone permission
@@ -45,6 +46,23 @@ class WebRTCService {
   /// Controls whether incoming candidates are queued or added immediately.
   bool _remoteDescriptionSet = false;
 
+  // ---------------------------------------------------------------------------
+  // Sprint 7.3 — Mute / Speaker state
+  // ---------------------------------------------------------------------------
+
+  /// Whether the local microphone is currently muted.
+  /// Named `_localMuted` to leave room for a future remote-mute indicator.
+  bool _localMuted = false;
+
+  /// Whether the loudspeaker is currently active.
+  /// Defaults to `false` (earpiece) since Sprint 7.2 routes to earpiece on
+  /// connect.
+  bool _isSpeakerOn = false;
+
+  // ---------------------------------------------------------------------------
+  // Callbacks
+  // ---------------------------------------------------------------------------
+
   /// Callback invoked for every locally generated ICE candidate.
   /// The orchestration layer sets this to send candidates via signaling.
   void Function(RTCIceCandidate candidate)? onIceCandidate;
@@ -52,6 +70,11 @@ class WebRTCService {
   /// Callback invoked when a remote track is received.
   /// The orchestration layer uses this for audio verification.
   void Function(RTCTrackEvent event)? onRemoteTrack;
+
+  /// Callback invoked when the PeerConnection state changes.
+  /// Sprint 7.3 — Used by the orchestration layer to detect the
+  /// `connected` state and start the call timer.
+  void Function(RTCPeerConnectionState state)? onPeerConnectionState;
 
   // ---------------------------------------------------------------------------
   // STUN configuration
@@ -88,6 +111,12 @@ class WebRTCService {
   ///
   /// Returns `null` if [initializePeerConnection] has not been called yet.
   RTCPeerConnection? get peerConnection => _peerConnection;
+
+  /// Read-only access to the local mute state.
+  bool get localMuted => _localMuted;
+
+  /// Read-only access to the current speaker route.
+  bool get isSpeakerOn => _isSpeakerOn;
 
   // ---------------------------------------------------------------------------
   // Sprint 6.1 — Microphone initialization
@@ -243,6 +272,8 @@ class WebRTCService {
           state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
         _printIceDiagnostics('onConnectionState=$state');
       }
+      // Sprint 7.3 — Notify the orchestration layer.
+      onPeerConnectionState?.call(state);
     };
 
     pc.onIceConnectionState = (RTCIceConnectionState state) {
@@ -369,12 +400,17 @@ class WebRTCService {
     // 1. Close PeerConnection + flush ICE state (existing method).
     await close();
 
-    // 2. Reset audio route back to system default.
+    // 2. Reset audio route to earpiece (application default for next call).
     await _setAudioRouteToDefault();
 
-    // 3. Clear orchestration callbacks to avoid stale references.
+    // 3. Reset Sprint 7.3 local state.
+    _localMuted = false;
+    _isSpeakerOn = false;
+
+    // 4. Clear orchestration callbacks to avoid stale references.
     onIceCandidate = null;
     onRemoteTrack = null;
+    onPeerConnectionState = null;
 
     print('[WebRTCService] endCall() complete. Ready for re-initialization.');
   }
@@ -393,17 +429,69 @@ class WebRTCService {
     }
   }
 
-  /// Restore the default audio route (loudspeaker / system default).
+  /// Restore the application's default audio route (earpiece).
   ///
-  /// Called during [endCall] cleanup. Isolated behind a helper for the same
-  /// reason as [setAudioRouteToEarpiece].
+  /// Called during [endCall] cleanup so the next call starts on the earpiece
+  /// regardless of whether the speaker was enabled during the previous call.
+  /// Sprint 7.3: changed from `setSpeakerphoneOn(true)` to `false` (earpiece)
+  /// to match the app's default routing established in Sprint 7.2.
   Future<void> _setAudioRouteToDefault() async {
     try {
-      await Helper.setSpeakerphoneOn(true);
-      print('[WebRTCService] Audio route reset to default.');
+      await Helper.setSpeakerphoneOn(false);
+      print('[WebRTCService] Audio route reset to earpiece (default).');
     } catch (e) {
       print('[WebRTCService] Audio route reset failed: $e');
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sprint 7.3 — Mute / Speaker controls
+  // ---------------------------------------------------------------------------
+
+  /// Toggle the local microphone mute state.
+  ///
+  /// Sets `track.enabled = false` on every audio track in the local stream.
+  /// This stops sending audio packets to the remote peer without
+  /// disconnecting or renegotiating the PeerConnection.
+  ///
+  /// Returns the new mute state (`true` = muted, `false` = unmuted).
+  bool toggleMute() {
+    if (_localStream == null) {
+      print('[WebRTCService] toggleMute: No local stream — ignoring.');
+      return _localMuted;
+    }
+
+    _localMuted = !_localMuted;
+    final enabled = !_localMuted; // enabled is the inverse of muted
+
+    for (final track in _localStream!.getAudioTracks()) {
+      track.enabled = enabled;
+      print('[WebRTCService] Audio track "${track.label}" '
+          'enabled=$enabled (muted=$_localMuted)');
+    }
+
+    return _localMuted;
+  }
+
+  /// Toggle between earpiece and loudspeaker.
+  ///
+  /// Uses [Helper.setSpeakerphoneOn] from flutter_webrtc.
+  /// No PeerConnection recreation needed.
+  ///
+  /// Returns the new speaker state (`true` = loudspeaker, `false` = earpiece).
+  Future<bool> toggleSpeaker() async {
+    _isSpeakerOn = !_isSpeakerOn;
+
+    try {
+      await Helper.setSpeakerphoneOn(_isSpeakerOn);
+      print('[WebRTCService] Speaker toggled: speakerOn=$_isSpeakerOn');
+    } catch (e) {
+      // Revert on failure.
+      _isSpeakerOn = !_isSpeakerOn;
+      print('[WebRTCService] Speaker toggle failed: $e');
+    }
+
+    return _isSpeakerOn;
   }
 
   // ---------------------------------------------------------------------------

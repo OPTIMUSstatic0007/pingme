@@ -3,6 +3,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'core/app_config.dart';
 import 'core/call_state.dart';
+import 'core/call_timer.dart';
 import 'services/signaling/signaling_service.dart';
 import 'services/webrtc/webrtc_service.dart';
 
@@ -48,6 +49,7 @@ class SignalingTestScreen extends StatefulWidget {
 class _SignalingTestScreenState extends State<SignalingTestScreen> {
   final WebRTCService _webrtc = WebRTCService();
   final SignalingService _signaling = SignalingService();
+  final CallTimer _callTimer = CallTimer();
 
   // UI state
   bool _loading = false;
@@ -56,9 +58,14 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   String _status = 'Tap Initialize to start.';
   final List<String> _log = [];
 
-  // Sprint 7.1 — Call invitation state
+  // Sprint 7.1 / 7.3 — Call state
   CallState _callState = CallState.idle;
   String? _remoteCallerId;
+
+  // Sprint 7.3 — In-call control state
+  bool _localMuted = false;
+  bool _isSpeakerOn = false;
+  String _callDuration = '00:00';
 
   // User IDs for testing
   final _userIdController = TextEditingController(text: 'user1');
@@ -143,9 +150,9 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   // WebRTC callback wiring (extracted for re-use after cleanup)
   // ---------------------------------------------------------------------------
 
-  /// Wire up [onIceCandidate] and [onRemoteTrack] callbacks on
-  /// [WebRTCService]. Called once during [_initialize] and again after
-  /// [_endCall] re-creates the PeerConnection.
+  /// Wire up [onIceCandidate], [onRemoteTrack], and [onPeerConnectionState]
+  /// callbacks on [WebRTCService]. Called once during [_initialize] and again
+  /// after [_endCall] re-creates the PeerConnection.
   void _wireWebrtcCallbacks() {
     // Sprint 6.4 — Wire up ICE candidate emission.
     // Every locally generated candidate is serialized and sent to the
@@ -194,11 +201,37 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
         }).catchError((Object e) {
           _addLog('✗ Earpiece routing failed: $e');
         });
+      }
+    };
 
-        if (mounted) {
-          setState(() =>
-            _status = 'In call — audio active (earpiece).');
+    // Sprint 7.3 — Wire up PeerConnection state callback.
+    // This is the single source of truth for detecting media-connected state.
+    // Timer starts here; all timer lifecycle is managed from this callback
+    // and _endCall only.
+    _webrtc.onPeerConnectionState = (RTCPeerConnectionState state) {
+      print('[main] onPeerConnectionState: $state');
+
+      if (state ==
+          RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+        // Guard: only transition if we're in the connecting state.
+        if (_callState == CallState.connecting) {
+          if (mounted) {
+            setState(() {
+              _callState = CallState.connected;
+              _status = 'Connected';
+            });
+          }
+          // Start timer — single orchestration path.
+          _callTimer.start();
+          _addLog('✓ Call connected — timer started');
         }
+      }
+    };
+
+    // Sprint 7.3 — Wire up timer tick for UI updates.
+    _callTimer.onTick = (formatted) {
+      if (mounted) {
+        setState(() => _callDuration = formatted);
       }
     };
   }
@@ -236,7 +269,7 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
       _addLog('✓ Call invitation sent to "$target"');
 
       setState(() {
-        _callState = CallState.outgoing;
+        _callState = CallState.calling;
         _status = 'Calling "$target"…';
       });
     } catch (e) {
@@ -263,8 +296,8 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
       _addLog('✓ Call accepted — sent to "$caller"');
 
       setState(() {
-        _callState = CallState.inCall;
-        _status = 'Call accepted. Waiting for offer…';
+        _callState = CallState.connecting;
+        _status = 'Connecting…';
       });
     } catch (e) {
       _addLog('✗ Failed to send accept: $e');
@@ -335,7 +368,11 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
     print('[main] _endCall() — sendHangup=$sendHangup');
     _addLog('▶ Ending call…');
 
-    // 1. Notify remote peer if this is a local hang-up.
+    // 1. Stop timer — single orchestration path (start in
+    //    onPeerConnectionState, stop + reset here only).
+    _callTimer.stop();
+
+    // 2. Notify remote peer if this is a local hang-up.
     if (sendHangup) {
       final target = _remoteCallerId ?? _targetIdController.text;
       print('[main] Sending HANGUP to "$target"');
@@ -353,18 +390,19 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
       }
     }
 
-    // 2. Tear down WebRTC (PeerConnection, audio route, callbacks).
+    // 3. Tear down WebRTC (PeerConnection, audio route, callbacks).
+    //    endCall() resets _localMuted, _isSpeakerOn, and restores earpiece.
     _addLog('▶ Closing PeerConnection…');
     await _webrtc.endCall();
     _addLog('✓ PeerConnection closed');
 
-    // 3. Re-create PeerConnection so user can call again immediately.
+    // 4. Re-create PeerConnection so user can call again immediately.
     try {
       _addLog('▶ Re-creating PeerConnection…');
       await _webrtc.initializePeerConnection();
       _addLog('✓ PeerConnection re-created');
 
-      // 4. Re-wire callbacks for the new PeerConnection.
+      // 5. Re-wire callbacks for the new PeerConnection.
       _wireWebrtcCallbacks();
       _addLog('✓ Callbacks re-wired');
     } catch (e) {
@@ -376,8 +414,18 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
       }
     }
 
-    // 5. Reset call state → idle.
-    _resetCallState();
+    // 6. Reset call state + Sprint 7.3 UI state → idle.
+    _callTimer.reset();
+    if (mounted) {
+      setState(() {
+        _callState = CallState.idle;
+        _remoteCallerId = null;
+        _localMuted = false;
+        _isSpeakerOn = false;
+        _callDuration = '00:00';
+        _status = 'Connected. Ready to call.';
+      });
+    }
     _addLog('✓ Cleanup complete. Ready for next call.');
     print('[main] _endCall() complete. State=idle.');
   }
@@ -504,8 +552,8 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
       _addLog('← Call accepted by "$from"');
 
       setState(() {
-        _callState = CallState.inCall;
-        _status = 'Call accepted! Starting WebRTC…';
+        _callState = CallState.connecting;
+        _status = 'Connecting…';
       });
 
       // The caller now initiates the existing offer/answer flow.
@@ -543,8 +591,31 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
     setState(() => _log.add(entry));
   }
 
+  // ---------------------------------------------------------------------------
+  // Sprint 7.3 — Mute / Speaker toggle handlers
+  // ---------------------------------------------------------------------------
+
+  /// Toggle local microphone mute. Purely local — no signaling.
+  void _toggleMute() {
+    final newState = _webrtc.toggleMute();
+    setState(() {
+      _localMuted = newState;
+    });
+    _addLog(newState ? '🔇 Microphone muted' : '🔊 Microphone unmuted');
+  }
+
+  /// Toggle between earpiece and loudspeaker.
+  Future<void> _toggleSpeaker() async {
+    final newState = await _webrtc.toggleSpeaker();
+    setState(() {
+      _isSpeakerOn = newState;
+    });
+    _addLog(newState ? '🔈 Speaker ON' : '🔈 Earpiece');
+  }
+
   @override
   void dispose() {
+    _callTimer.dispose();
     _signaling.disconnect();
     _webrtc.dispose();
     _userIdController.dispose();
@@ -558,7 +629,7 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Sprint 7.2 — Call Lifecycle')),
+      appBar: AppBar(title: const Text('Sprint 7.3 — In-Call Controls')),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -648,8 +719,8 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
               ],
             ),
 
-            // --- Sprint 7.1: Outgoing call banner ---
-            if (_callState == CallState.outgoing)
+            // --- Sprint 7.3: Calling banner (was "outgoing" in 7.1) ---
+            if (_callState == CallState.calling)
               Container(
                 margin: const EdgeInsets.only(top: 12),
                 padding: const EdgeInsets.symmetric(
@@ -720,35 +791,106 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
                 ),
               ),
 
-            // --- Sprint 7.2: In-call banner with End Call ---
-            if (_callState == CallState.inCall)
+            // --- Sprint 7.3: Connecting banner ---
+            if (_callState == CallState.connecting)
               Container(
                 margin: const EdgeInsets.only(top: 12),
                 padding: const EdgeInsets.symmetric(
                     horizontal: 16, vertical: 12),
                 decoration: BoxDecoration(
-                  color: Colors.red.shade900,
+                  color: Colors.indigo.shade900,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                      color: Colors.redAccent.withValues(alpha: 0.5)),
+                      color: Colors.indigoAccent.withValues(alpha: 0.5)),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.phone_in_talk, color: Colors.greenAccent),
+                    const SizedBox(
+                      width: 16, height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.indigoAccent),
+                    ),
                     const SizedBox(width: 12),
                     const Expanded(
-                      child: Text(
-                        'In Call',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
-                      ),
+                      child: Text('Connecting…',
+                          style: TextStyle(
+                              color: Colors.white, fontSize: 14)),
                     ),
                     FilledButton.icon(
                       onPressed: () => _endCall(sendHangup: true),
                       icon: const Icon(Icons.call_end, color: Colors.white),
-                      label: const Text('End Call'),
+                      label: const Text('Cancel'),
                       style: FilledButton.styleFrom(
                         backgroundColor: Colors.redAccent,
                       ),
+                    ),
+                  ],
+                ),
+              ),
+
+            // --- Sprint 7.3: Connected banner with mute, speaker, timer ---
+            if (_callState == CallState.connected)
+              Container(
+                margin: const EdgeInsets.only(top: 12),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: Colors.green.shade900,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                      color: Colors.greenAccent.withValues(alpha: 0.5)),
+                ),
+                child: Column(
+                  children: [
+                    // Timer display
+                    Text(
+                      _callDuration,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 18,
+                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        // Mute button
+                        IconButton(
+                          onPressed: _toggleMute,
+                          icon: Icon(
+                            _localMuted ? Icons.mic_off : Icons.mic,
+                            color: _localMuted
+                                ? Colors.redAccent
+                                : Colors.white,
+                          ),
+                          tooltip: _localMuted ? 'Unmute' : 'Mute',
+                        ),
+                        // Speaker button
+                        IconButton(
+                          onPressed: _toggleSpeaker,
+                          icon: Icon(
+                            _isSpeakerOn
+                                ? Icons.volume_up
+                                : Icons.hearing,
+                            color: _isSpeakerOn
+                                ? Colors.amberAccent
+                                : Colors.white,
+                          ),
+                          tooltip: _isSpeakerOn ? 'Earpiece' : 'Speaker',
+                        ),
+                        // End call button
+                        FilledButton.icon(
+                          onPressed: () => _endCall(sendHangup: true),
+                          icon: const Icon(
+                              Icons.call_end, color: Colors.white),
+                          label: const Text('End Call'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.redAccent,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
