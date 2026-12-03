@@ -38,7 +38,10 @@ class ApiClient {
   Future<dynamic> patch(String path, {Object? body, String? token}) =>
       _send('PATCH', path, body: body, token: token);
 
-  Future<dynamic> delete(String path, {String? token}) => _send('DELETE', path, token: token);
+  Future<dynamic> delete(String path, {String? token, Object? body}) =>
+      _send('DELETE', path, token: token, body: body);
+
+  Future<dynamic> put(String path, {String? token, Object? body}) => _send('PUT', path, token: token, body: body);
 
   /// PUT raw bytes (a photo); returns the JSON reply.
   Future<dynamic> putBytes(String path, Uint8List bytes, {String? token}) =>

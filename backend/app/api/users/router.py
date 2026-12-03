@@ -1,15 +1,19 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_current_user
 from app.core.rate_limit import limit_by_user
 from app.database.session import get_db
 from app.core.time import utcnow
+from app.models.block import Block
 from app.models.user import User, UserAvatar
 from app.repositories.user_repository import UserRepository
-from app.schemas.user import PublicUser, UserResponse, UserUpdate
+from app.schemas.user import DeleteAccount, PublicUser, UserResponse, UserUpdate
+from app.services.privacy import has_blocked
+from app.websocket.connection_manager import manager
 
 router = APIRouter(
     prefix="/users",
@@ -39,7 +43,7 @@ async def lookup_user(
 ):
     """Find someone by exact username (to call or message them). Email is never shown."""
     user = await UserRepository(db).get_by_username(username)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or await has_blocked(db, user.id, current_user.id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     return user
 
@@ -66,6 +70,13 @@ async def update_me(
 
     if request.about is not None:
         current_user.about = request.about.strip() or None
+
+    if request.read_receipts is not None:
+        current_user.read_receipts = request.read_receipts
+    if request.photo_visibility is not None:
+        current_user.photo_visibility = request.photo_visibility
+    if request.notify_messages is not None:
+        current_user.notify_messages = request.notify_messages
 
     return await repository.save(current_user)
 
@@ -144,7 +155,11 @@ async def get_avatar(
 ):
     """Someone's profile photo (signed-in users only)."""
     avatar = await db.get(UserAvatar, user_id)
-    if avatar is None:
+    owner = await db.get(User, user_id)
+    hidden = (
+        owner is not None and owner.photo_visibility == "nobody" and owner.id != current_user.id
+    )
+    if avatar is None or hidden:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No photo")
     return Response(
         content=avatar.data,
@@ -155,3 +170,76 @@ async def get_avatar(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+# --- blocking ---------------------------------------------------------------
+
+
+@router.get("/me/blocked", response_model=list[PublicUser])
+async def blocked_users(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """People you blocked, most recent first."""
+    rows = await db.execute(
+        select(User)
+        .join(Block, Block.blocked_id == User.id)
+        .where(Block.blocker_id == current_user.id)
+        .order_by(Block.created_at.desc())
+    )
+    return rows.scalars().all()
+
+
+@router.put("/{user_id}/block", status_code=status.HTTP_204_NO_CONTENT)
+async def block_user(
+    user_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """They can't message you, call you or find you by username."""
+    if user_id == current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="You can't block yourself"
+        )
+    if await db.get(User, user_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not await has_blocked(db, current_user.id, user_id):
+        db.add(Block(blocker_id=current_user.id, blocked_id=user_id))
+        await db.commit()
+
+
+@router.delete("/{user_id}/block", status_code=status.HTTP_204_NO_CONTENT)
+async def unblock_user(
+    user_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    block = await db.get(Block, (current_user.id, user_id))
+    if block is not None:
+        await db.delete(block)
+        await db.commit()
+
+
+# --- delete account -----------------------------------------------------------
+
+
+@router.delete(
+    "/me",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(limit_by_user("account_delete", limit=5, window_seconds=600))],
+)
+async def delete_account(
+    request: DeleteAccount,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete your account and everything stored about you: profile, photo,
+    chats, calls, devices and sessions. Cannot be undone."""
+    if request.confirm_username != current_user.username:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Type your username to confirm"
+        )
+    user_id = str(current_user.id)
+    await db.delete(current_user)  # chats, messages, calls, photo... go with it
+    await db.commit()
+    await manager.close(user_id, reason="account deleted")

@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, List
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, LargeBinary, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, LargeBinary, String, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.time import utcnow
@@ -59,6 +59,17 @@ class User(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+
+    # --- settings ---
+    # Off: others don't see when you read their messages, and you don't
+    # see theirs (both ways, like WhatsApp).
+    read_receipts: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # "everyone" or "nobody".
+    photo_visibility: Mapped[str] = mapped_column(
+        String(16), default="everyone", server_default="everyone"
+    )
+    # Push notifications for new messages (calls always ring).
+    notify_messages: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
     is_active: Mapped[bool] = mapped_column(
         Boolean,

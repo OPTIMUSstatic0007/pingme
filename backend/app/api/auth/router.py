@@ -1,9 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.rate_limit import client_ip, limit_by_ip, login_lockout, too_many_requests
+from app.core.dependencies import get_current_user
 from app.database.session import get_db
+from app.models.device_token import DeviceToken
+from app.models.refresh_token import RefreshToken
+from app.models.user import User
 from app.repositories.refresh_token_repository import RefreshTokenRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth import (
@@ -16,6 +21,7 @@ from app.schemas.auth import (
 )
 from app.schemas.user import UserResponse
 from app.services.auth_service import AuthError, AuthService
+from app.websocket.connection_manager import manager
 
 router = APIRouter(
     prefix="/auth",
@@ -125,3 +131,18 @@ async def logout(
     service: AuthService = Depends(get_auth_service),
 ):
     await service.logout(request.refresh_token, device_token=request.device_token)
+
+
+@router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)
+async def logout_all(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Sign out on every phone: all sessions end, pushes stop, the live
+    connection closes. Access tokens already issued expire on their own soon."""
+    await db.execute(
+        update(RefreshToken).where(RefreshToken.user_id == current_user.id).values(is_revoked=True)
+    )
+    await db.execute(delete(DeviceToken).where(DeviceToken.user_id == current_user.id))
+    await db.commit()
+    await manager.close(str(current_user.id), reason="signed out everywhere")

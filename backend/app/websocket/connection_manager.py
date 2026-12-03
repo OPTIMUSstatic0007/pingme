@@ -23,6 +23,18 @@ class ConnectionManager:
             return True
         return False
 
+    async def close(self, user_id: str, reason: str = "") -> None:
+        """Close the user's live connection (signed out everywhere, account deleted)."""
+        # Not removed here: the /ws handler's normal cleanup runs when it
+        # closes (ends calls, logs), and removes it then.
+        websocket = self.active_connections.get(user_id)
+        if websocket is None:
+            return
+        try:
+            await websocket.close(code=4001, reason=reason[:120])
+        except Exception:
+            logger.exception(f"could not close connection of {user_id!r}")
+
     def is_online(self, user_id: str) -> bool:
         return user_id in self.active_connections
 

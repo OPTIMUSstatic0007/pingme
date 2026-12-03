@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field
@@ -29,6 +30,10 @@ class UserResponse(_Avatar):
     is_active: bool
     is_verified: bool
     created_at: datetime
+    # Your settings (only you see these).
+    read_receipts: bool = True
+    photo_visibility: str = "everyone"
+    notify_messages: bool = True
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -40,6 +45,9 @@ class UserUpdate(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=100)
     # "" clears it.
     about: str | None = Field(default=None, max_length=140)
+    read_receipts: bool | None = None
+    photo_visibility: Literal["everyone", "nobody"] | None = None
+    notify_messages: bool | None = None
 
 
 class PublicUser(_Avatar):
@@ -48,5 +56,18 @@ class PublicUser(_Avatar):
     username: str
     display_name: str | None = None
     about: str | None = None
+    photo_visibility: str = Field(default="everyone", exclude=True)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def avatar_url(self) -> str | None:
+        if self.photo_visibility == "nobody":
+            return None  # the owner hid their photo
+        return avatar_path(self.id, self.avatar_updated_at)
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class DeleteAccount(BaseModel):
+    # Type your username to confirm.
+    confirm_username: str

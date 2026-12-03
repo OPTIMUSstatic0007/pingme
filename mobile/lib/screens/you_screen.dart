@@ -7,36 +7,15 @@ import '../ui/theme.dart';
 import '../ui/theme_controller.dart';
 import '../ui/widgets.dart';
 import 'edit_profile_screen.dart';
+import 'settings_sections.dart';
 
-/// Your account, appearance and sign-out.
+/// Your profile, appearance, video quality, privacy, notifications and account.
 class YouScreen extends StatelessWidget {
   const YouScreen({super.key, required this.auth, required this.realtime, required this.onSignOut});
 
   final AuthService auth;
   final RealtimeService realtime;
   final Future<void> Function() onSignOut;
-
-  Future<void> _confirmSignOut(BuildContext context) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Sign out?'),
-        content: const Text('Chats saved on this phone are removed. They come back when you sign in again.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              minimumSize: const Size(0, 44),
-            ),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Sign out'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) await onSignOut();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -171,18 +150,7 @@ class YouScreen extends StatelessWidget {
               ),
             ),
           ),
-          const SectionLabel('Account'),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Space.lg),
-            child: Card(
-              child: ListTile(
-                leading: Icon(Icons.logout_rounded, color: scheme.error),
-                title: Text('Sign out', style: TextStyle(color: scheme.error, fontWeight: FontWeight.w600)),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.lg)),
-                onTap: () => _confirmSignOut(context),
-              ),
-            ),
-          ),
+          SettingsSections(auth: auth, onSignOut: onSignOut),
           const SizedBox(height: Space.xl),
           Center(
             child: Text(
