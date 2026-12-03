@@ -21,3 +21,13 @@ class UserUpdate(BaseModel):
         default=None, min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_.]+$"
     )
     display_name: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+class PublicUser(BaseModel):
+    """What other people may see about you: no email."""
+
+    id: UUID
+    username: str
+    display_name: str | None = None
+
+    model_config = ConfigDict(from_attributes=True)

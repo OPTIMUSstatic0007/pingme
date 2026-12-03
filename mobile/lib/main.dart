@@ -4,6 +4,8 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'core/app_config.dart';
 import 'core/call_state.dart';
 import 'core/call_timer.dart';
+import 'screens/login_screen.dart';
+import 'services/auth/auth_service.dart';
 import 'services/signaling/signaling_service.dart';
 import 'services/webrtc/webrtc_service.dart';
 
@@ -24,8 +26,52 @@ class PingMeApp extends StatelessWidget {
         useMaterial3: true,
         brightness: Brightness.dark,
       ),
-      home: const SignalingTestScreen(),
+      home: const AuthGate(),
     );
+  }
+}
+
+/// Shows the login screen until there is a signed-in account.
+class AuthGate extends StatefulWidget {
+  const AuthGate({super.key, this.auth});
+
+  /// Injected in tests; the app creates its own.
+  final AuthService? auth;
+
+  @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  late final AuthService _auth = widget.auth ?? AuthService();
+  bool _restoring = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _auth.addListener(_onAuthChanged);
+    _auth.restoreSession().whenComplete(() {
+      if (mounted) setState(() => _restoring = false);
+    });
+  }
+
+  void _onAuthChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _auth.removeListener(_onAuthChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_restoring) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (!_auth.isSignedIn) return LoginScreen(auth: _auth);
+    return SignalingTestScreen(auth: _auth);
   }
 }
 
@@ -40,7 +86,9 @@ class PingMeApp extends StatelessWidget {
 
 
 class SignalingTestScreen extends StatefulWidget {
-  const SignalingTestScreen({super.key});
+  const SignalingTestScreen({super.key, required this.auth});
+
+  final AuthService auth;
 
   @override
   State<SignalingTestScreen> createState() => _SignalingTestScreenState();
@@ -68,8 +116,15 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   String _callDuration = '00:00';
 
   // User IDs for testing
-  final _userIdController = TextEditingController(text: 'user1');
-  final _targetIdController = TextEditingController(text: 'user2');
+  /// Username of the person to call; resolved to [_targetUserId] on Call.
+  final _targetIdController = TextEditingController();
+  String? _targetUserId;
+
+  /// The other person in the current call: the caller when we received the
+  /// call, otherwise the person we called.
+  String? get _peerId => _remoteCallerId ?? _targetUserId;
+
+  PingMeUser get _me => widget.auth.user!;
 
   // ---------------------------------------------------------------------------
   // Step 1 — Initialize mic + PeerConnection
@@ -128,11 +183,12 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
       _signaling.onMessage = _handleSignalingMessage;
 
       await _signaling.connect(
-        userId: _userIdController.text,
+        userId: _me.id,
         serverUrl: AppConfig.signalingServerUrl,
+        accessToken: await widget.auth.validAccessToken(),
       );
 
-      _addLog('✓ Connected as "${_userIdController.text}"');
+      _addLog('✓ Connected as "@${_me.username}"');
 
       setState(() {
         _connected = true;
@@ -158,7 +214,8 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
     // Every locally generated candidate is serialized and sent to the
     // target peer via the existing signaling channel.
     _webrtc.onIceCandidate = (RTCIceCandidate candidate) {
-      final target = _targetIdController.text;
+      final target = _peerId;
+      if (target == null) return;
 
       // Serialize all available fields for the remote peer.
       final payload = <String, dynamic>{
@@ -255,9 +312,24 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
 
   /// Caller: send a `call` invitation to the target user.
   Future<void> _sendCallInvitation() async {
-    final target = _targetIdController.text;
+    final username = _targetIdController.text.trim();
+    if (username.isEmpty) {
+      _addLog('✗ Type the username of the person to call');
+      return;
+    }
+
+    try {
+      final person = await widget.auth.lookupUser(username);
+      _targetUserId = person.id;
+    } on AuthFailure catch (e) {
+      _addLog('✗ @$username: ${e.message}');
+      setState(() => _status = 'Cannot call @$username: ${e.message}');
+      return;
+    }
+
+    final target = _targetUserId!;
     print('[main] Sending CALL invitation to "$target"');
-    _addLog('▶ Sending call invitation to "$target"…');
+    _addLog('▶ Sending call invitation to "@$username"…');
 
     try {
       await _signaling.send(
@@ -270,7 +342,7 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
 
       setState(() {
         _callState = CallState.calling;
-        _status = 'Calling "$target"…';
+        _status = 'Calling "@$username"…';
       });
     } catch (e) {
       _addLog('✗ Failed to send call invitation: $e');
@@ -331,7 +403,8 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
 
   /// Caller: cancel an outgoing call before the receiver answers.
   Future<void> _cancelCall() async {
-    final target = _targetIdController.text;
+    final target = _targetUserId;
+    if (target == null) return;
     print('[main] Sending CANCEL to "$target"');
     _addLog('▶ Cancelling call to "$target"…');
 
@@ -373,8 +446,8 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
     _callTimer.stop();
 
     // 2. Notify remote peer if this is a local hang-up.
-    if (sendHangup) {
-      final target = _remoteCallerId ?? _targetIdController.text;
+    final target = _peerId;
+    if (sendHangup && target != null) {
       print('[main] Sending HANGUP to "$target"');
       try {
         await _signaling.send(
@@ -444,12 +517,14 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
       _addLog('✓ Offer created');
       _addLog('  signalingState: ${_webrtc.peerConnection?.signalingState}');
 
+      final target = _peerId;
+      if (target == null) throw StateError('No one to send the offer to');
       await _signaling.send(
-        recipientId: _targetIdController.text,
+        recipientId: target,
         type: 'offer',
         payload: offer,
       );
-      _addLog('✓ Offer sent to "${_targetIdController.text}"');
+      _addLog('✓ Offer sent');
 
       setState(() => _status = 'Offer sent. Waiting for answer…');
     } catch (e) {
@@ -618,7 +693,6 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
     _callTimer.dispose();
     _signaling.disconnect();
     _webrtc.dispose();
-    _userIdController.dispose();
     _targetIdController.dispose();
     super.dispose();
   }
@@ -629,7 +703,21 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Sprint 7.3 — In-Call Controls')),
+      appBar: AppBar(
+        title: Text('@${_me.username}'),
+        actions: [
+          IconButton(
+            tooltip: 'Sign out',
+            icon: const Icon(Icons.logout),
+            onPressed: _loading || _callState != CallState.idle
+                ? null
+                : () async {
+                    await _signaling.disconnect();
+                    await widget.auth.signOut();
+                  },
+          ),
+        ],
+      ),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -640,21 +728,9 @@ class _SignalingTestScreenState extends State<SignalingTestScreen> {
               children: [
                 Expanded(
                   child: TextField(
-                    controller: _userIdController,
-                    decoration: const InputDecoration(
-                      labelText: 'My User ID',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    enabled: !_connected,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
                     controller: _targetIdController,
                     decoration: const InputDecoration(
-                      labelText: 'Target User ID',
+                      labelText: 'Username to call',
                       border: OutlineInputBorder(),
                       isDense: true,
                     ),

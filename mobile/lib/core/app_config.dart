@@ -44,6 +44,22 @@ class AppConfig {
     return '$signalingScheme://$signalingHost$port';
   }
 
+  /// REST API base URL: same host and port as signaling, http(s) scheme.
+  static String get apiBaseUrl {
+    final scheme = signalingScheme == 'wss' ? 'https' : 'http';
+    final defaultPort = scheme == 'https' ? 443 : 80;
+    final port = signalingPort == defaultPort ? '' : ':$signalingPort';
+    return '$scheme://$signalingHost$port';
+  }
+
+  /// Google sign-in "Web client" ID (client_type 3 in google-services.json),
+  /// used as serverClientId so Google issues an ID token the server accepts.
+  /// OAuth client IDs are public by design; this is not a secret.
+  static const String googleServerClientId = String.fromEnvironment(
+    'GOOGLE_SERVER_CLIENT_ID',
+    defaultValue: '229966833672-01eoasvm4ait71075kh1hbvue9l0gbq6.apps.googleusercontent.com',
+  );
+
   /// Complete dev signaling endpoint for a given [userId].
   static String signalingUrl(String userId) => '$signalingServerUrl/ws/$userId';
 }

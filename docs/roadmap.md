@@ -57,7 +57,7 @@ Goal: no one can pretend to be another user, read others' data, or crash the ser
 
 - [x] **WebSocket auth**: `/ws` takes the access token (header or first frame); the user ID comes from the token, never the URL
 - [x] Old `/ws/{user_id}` kept only behind `ALLOW_INSECURE_DEV_WS` (off by default) until the app has login
-- [ ] Mobile app switches to `/ws` with a token (needs the login screen, Phase 5)
+- [x] Mobile app switches to `/ws` with a token
 - [x] `mark_message_read`: only the recipient can mark a message read
 - [x] Unique constraint on the conversation pair (smaller UUID first); existing duplicates merged
 - [x] `POST /auth/refresh` with **refresh token rotation** and reuse detection (token families)
@@ -138,7 +138,9 @@ iOS is **V2**: it needs Apple PushKit/CallKit and an Apple Developer account ($9
 ## Phase 5: App UI
 
 - [x] Server: Google sign-in (`POST /auth/google`), accounts linked by verified email, `PATCH /users/me` for username
-- [ ] App: "Continue with Google" screen (email + password kept as a server fallback; no phone number or SMS needed)
+- [x] App: "Continue with Google" login screen; tokens in Android secure storage; session restored on restart; sign out revokes the session
+- [x] App: secure `/ws` with the access token; call people by username (`GET /users/lookup`)
+- [x] Developer email/password login in debug builds only (emulators without a Google account)
 - [ ] **Add contact by QR code** (scan the other person's QR) and by username search
 - [ ] Chat list, chat screen, contact list
 - [ ] Call screens: outgoing, incoming, in-call

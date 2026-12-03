@@ -22,15 +22,22 @@ class SignalingService {
   bool get isConnected => _socket?.readyState == WebSocket.open;
 
   /// Connect to the signaling server as [userId].
+  ///
+  /// With [accessToken] it uses the secure `/ws` route (the server takes the
+  /// user ID from the token). Without it, the dev-only `/ws/<userId>` route,
+  /// which the server only allows when ALLOW_INSECURE_DEV_WS=true.
   Future<void> connect({
     required String userId,
     required String serverUrl,
+    String? accessToken,
   }) async {
     if (isConnected) {
       throw StateError('[SignalingService] Already connected as $_userId.');
     }
 
-    final uri = Uri.parse('$serverUrl/ws/$userId');
+    final uri = accessToken != null
+        ? Uri.parse('$serverUrl/ws')
+        : Uri.parse('$serverUrl/ws/$userId');
     print('[SignalingService] Connecting to $uri...');
 
     try {
@@ -38,6 +45,9 @@ class SignalingService {
       // investigation. The trace below records the negotiated extension.
       final socket = await WebSocket.connect(
         uri.toString(),
+        headers: accessToken != null
+            ? <String, dynamic>{'Authorization': 'Bearer $accessToken'}
+            : null,
         compression: CompressionOptions.compressionOff,
       );
       socket.pingInterval = const Duration(seconds: 15);

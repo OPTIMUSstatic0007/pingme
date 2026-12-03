@@ -34,6 +34,7 @@ run.py            development server
 | POST | `/auth/refresh` | refresh token | Swap a refresh token for a new pair (each works once) |
 | POST | `/auth/logout` | refresh token | End that session |
 | GET | `/users/me` | yes | Current user |
+| GET | `/users/lookup?username=` | yes | Find someone by exact username (id, username, display name; never email) |
 | PATCH | `/users/me` | yes | Change `username` (409 if taken) or `display_name` |
 | POST | `/conversations/` | yes | Start (or reuse) a 1-to-1 conversation |
 | GET | `/conversations/` | yes | List my conversations |
