@@ -9,6 +9,7 @@ environment:
 dependencies:
   firebase_core: ^5.2.0
   firebase_messaging: ^17.1.0
+  firebase_remote_config: ^7.1.0
   flutter:
     sdk: flutter
   flutter_callkit_incoming: ^3.1.6

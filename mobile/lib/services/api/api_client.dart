@@ -19,10 +19,14 @@ class ApiException implements Exception {
 class ApiClient {
   ApiClient({http.Client? client, String? baseUrl})
       : _client = client ?? http.Client(),
-        _baseUrl = baseUrl ?? AppConfig.apiBaseUrl;
+        _fixedBaseUrl = baseUrl;
 
   final http.Client _client;
-  final String _baseUrl;
+  final String? _fixedBaseUrl;
+
+  /// Read on every request: the server address can change while the app
+  /// runs (a restarted tunnel publishes a new one).
+  String get _baseUrl => _fixedBaseUrl ?? AppConfig.apiBaseUrl;
 
   Future<dynamic> get(String path, {String? token, Map<String, String>? query}) =>
       _send('GET', path, token: token, query: query);
