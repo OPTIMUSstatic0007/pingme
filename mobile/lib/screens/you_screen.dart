@@ -6,6 +6,7 @@ import '../services/realtime/realtime_service.dart';
 import '../ui/theme.dart';
 import '../ui/theme_controller.dart';
 import '../ui/widgets.dart';
+import 'edit_profile_screen.dart';
 
 /// Your account, appearance and sign-out.
 class YouScreen extends StatelessWidget {
@@ -41,8 +42,6 @@ class YouScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final user = auth.user;
-    final name = user?.displayName ?? user?.username ?? '';
 
     return Scaffold(
       appBar: AppBar(
@@ -54,29 +53,54 @@ class YouScreen extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, 0),
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(Space.xl),
-                child: Row(
-                  children: [
-                    Avatar(name: name, size: 68),
-                    const SizedBox(width: Space.lg),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+            child: ListenableBuilder(
+              listenable: auth,
+              builder: (context, _) {
+                final user = auth.user;
+                final name = user?.name ?? '';
+                final about = user?.about;
+                return Card(
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => EditProfileScreen(auth: auth)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(Space.xl),
+                      child: Row(
                         children: [
-                          Text(name, style: theme.textTheme.titleLarge, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          const SizedBox(height: 2),
-                          Text(
-                            '@${user?.username ?? ''}',
-                            style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+                          Avatar(name: name, size: 68, imageUrl: user?.avatarUrl),
+                          const SizedBox(width: Space.lg),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(name,
+                                    style: theme.textTheme.titleLarge, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '@${user?.username ?? ''}',
+                                  style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+                                ),
+                                const SizedBox(height: Space.xs),
+                                Text(
+                                  about?.isNotEmpty == true ? about! : 'Add a status',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: about?.isNotEmpty == true ? scheme.onSurface : scheme.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
+                          Icon(Icons.edit_outlined, color: scheme.onSurfaceVariant),
                         ],
                       ),
                     ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             ),
           ),
           const SectionLabel('Appearance'),
@@ -87,7 +111,8 @@ class YouScreen extends StatelessWidget {
               builder: (context, _) => SegmentedButton<ThemeMode>(
                 showSelectedIcon: false,
                 segments: const [
-                  ButtonSegment(value: ThemeMode.system, icon: Icon(Icons.brightness_auto_outlined), label: Text('System')),
+                  ButtonSegment(
+                      value: ThemeMode.system, icon: Icon(Icons.brightness_auto_outlined), label: Text('System')),
                   ButtonSegment(value: ThemeMode.light, icon: Icon(Icons.light_mode_outlined), label: Text('Light')),
                   ButtonSegment(value: ThemeMode.dark, icon: Icon(Icons.dark_mode_outlined), label: Text('Dark')),
                 ],

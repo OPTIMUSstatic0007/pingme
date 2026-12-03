@@ -17,6 +17,7 @@ dependencies:
   flutter_webrtc: ^1.5.2
   google_sign_in: ^7.2.0
   http: ^1.6.0
+  image_picker: ^1.2.4
   path_provider: ^2.1.6
   permission_handler: ^11.3.1
   shared_preferences: ^2.5.6

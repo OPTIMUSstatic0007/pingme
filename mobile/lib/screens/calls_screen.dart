@@ -6,6 +6,7 @@ import '../services/call/call_controller.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'widgets/time_label.dart';
+import '../ui/people.dart';
 
 class CallRecord {
   CallRecord.fromJson(Map<String, dynamic> json)
@@ -149,7 +150,7 @@ class _CallTile extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: 10),
         child: Row(
           children: [
-            Avatar(name: r.otherName, size: 48),
+            Avatar(name: r.otherName, size: 48, imageUrl: People.instance.byId(r.otherId)?.avatarUrl),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
