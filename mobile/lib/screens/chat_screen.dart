@@ -371,7 +371,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           body: Column(
             children: [
-              ConnectionBanner(realtime: widget.realtime, pending: _store.pendingCount),
+              ConnectionBanner(realtime: widget.realtime, pending: _store.pendingCount, peerId: chat?.otherUser.id),
               if (chat != null) _KeyChangedBanner(user: chat.otherUser),
               Expanded(
                 child: messages.isEmpty

@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../auth/auth_service.dart';
 import '../chat/chat_models.dart';
+import '../local/local_mode.dart';
 import 'identity_crypto.dart';
 
 /// What the app knows about a message's signature.
@@ -89,7 +90,7 @@ class PinnedKey {
 /// with the public half, which the server shares. The first key seen for a
 /// contact is remembered; if it later changes (new phone, reinstall) the chat
 /// shows a notice, like WhatsApp's "security code changed".
-class Identity extends ChangeNotifier {
+class Identity extends ChangeNotifier implements LocalIdentity {
   Identity._();
   static final instance = Identity._();
 
@@ -101,6 +102,7 @@ class Identity extends ChangeNotifier {
   Map<String, PinnedKey> _pins = {};
   final Map<String, SignatureCheck> _checked = {};
 
+  @override
   String? get myId => _myId;
   String? get myPublicKey => _keys?.publicKey;
   bool get ready => _keys != null;
@@ -163,6 +165,11 @@ class Identity extends ChangeNotifier {
     return keys.sign(_bytes(message));
   }
 
+  /// Signature over raw bytes (the Wi-Fi link handshake), or null if the
+  /// key isn't ready.
+  @override
+  String? signBytes(Uint8List bytes) => _keys?.sign(bytes);
+
   SignatureCheck check(ChatMessage message) {
     final signature = message.signature;
     if (signature == null || message.deleted) return SignatureCheck.none;
@@ -192,6 +199,12 @@ class Identity extends ChangeNotifier {
   // --- contacts' keys ---------------------------------------------------------
 
   PinnedKey? pinFor(String userId) => _pins[userId];
+
+  @override
+  String? pinnedKeyOf(String userId) => _pins[userId]?.key;
+
+  @override
+  Iterable<String> get contactIds => _pins.keys;
 
   /// Their key changed and the notice hasn't been dismissed.
   bool keyChanged(String userId) => _pins[userId]?.changedAt != null;

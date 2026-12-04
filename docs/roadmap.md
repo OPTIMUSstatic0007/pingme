@@ -20,7 +20,8 @@ _Last updated: 4 Dec 2026 (server on the Moto G34, nightly backups)_
 | Server | Live on our own Moto G34 (Termux + Tailscale Funnel), since 4 Dec 2026 |
 | Nightly encrypted backups (Phase 7) | Done: phone, PC and Google Drive |
 | End-to-end message encryption | Next |
-| Photos and PDFs (Phase 11), offline mode (Phase 10B to F) | Planned |
+| Offline mode: chat on the same Wi-Fi / hotspot (Phase 10B) | Done; local calls next |
+| Photos and PDFs (Phase 11), nearby mode (Phase 10C to F) | Planned |
 
 ---
 
@@ -236,9 +237,9 @@ The app gets three ways to deliver a message and picks the best one available: *
 - [x] Every message signed, so a phone can trust a sender without the server
 
 **B. Same Wi-Fi / hotspot mode** (one phone's hotspot is enough, no router needed)
-- [ ] Discover PingMe phones on the local network with mDNS / NSD (`bonsoir` or `nsd`)
-- [ ] Small local WebSocket server inside the app; same chat frames as the server
-- [ ] Local messages, delivered / read ticks, typing
+- [x] Discover PingMe phones on the local network with mDNS / NSD (`bonsoir`). The announcement carries a daily-changing tag, not the user id
+- [x] Small local WebSocket server inside the app. Contacts only: handshake signed with the identity keys, then every frame encrypted (X25519 + XSalsa20-Poly1305) and numbered against replay
+- [x] Local messages, delivered / read ticks, typing. Starts by itself when the server can't be reached; switch in settings
 - [ ] Local calls: WebRTC already works on a LAN, only signalling moves to the local socket
 
 **C. Nearby mode, messages** (Bluetooth / BLE / Wi-Fi Direct, about 10–100 m)
@@ -250,7 +251,7 @@ The app gets three ways to deliver a message and picks the best one available: *
 - [ ] Upgrade the link to Wi-Fi Direct and run WebRTC over it
 
 **E. Sync back to the server**
-- [ ] Upload messages sent locally once the server is reachable; `client_id` prevents duplicates
+- [x] Upload messages sent locally once the server is reachable; `client_id` prevents duplicates (the receiving phone matches the server's copy to its Wi-Fi copy)
 - [ ] Merge order from two phones that were apart; per-conversation hash chain so missing or changed messages are noticed
 
 **F. Mesh relay (optional, V2)**
