@@ -5,11 +5,15 @@ import '../services/auth/auth_service.dart';
 import '../services/call/call_controller.dart';
 import '../services/chat/chat_models.dart';
 import '../services/chat/chat_store.dart';
+import '../services/contacts/contact_code.dart';
+import '../services/identity/identity.dart';
 import '../services/realtime/realtime_service.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'add_nearby_screen.dart';
 import 'chat_screen.dart';
 import 'group_screens.dart';
+import 'qr_screens.dart';
 import 'widgets/connection_banner.dart';
 import 'widgets/time_label.dart';
 
@@ -45,14 +49,21 @@ class _ChatListScreenState extends State<ChatListScreen> {
   }
 
   Future<void> _newChat() async {
-    final username = await showModalBottomSheet<String>(
+    final me = widget.auth.user;
+    final code = await showModalBottomSheet<ContactCode>(
       context: context,
       isScrollControlled: true,
-      builder: (context) => const _NewChatSheet(),
+      builder: (context) => _NewChatSheet(me: me == null ? null : NearbyCard(username: me.username, name: me.name)),
     );
-    if (username == null || username.isEmpty || !mounted) return;
+    if (code == null || !mounted) return;
+    final username = code.username;
+    if (username == me?.username) {
+      _snack("That's your own code");
+      return;
+    }
     try {
       final id = await store.startConversation(username);
+      if (code.publicKey != null) await _verifyFromCode(code);
       if (mounted) _openChat(id);
     } on AuthFailure catch (e) {
       _snack('@$username: ${e.message}');
@@ -66,6 +77,27 @@ class _ChatListScreenState extends State<ChatListScreen> {
       MaterialPageRoute(builder: (_) => GroupPeopleScreen.create(store: store)),
     );
     if (id != null && mounted) _openChat(id);
+  }
+
+  /// A scanned QR code carries the person's key: if it matches the key the
+  /// server gave us, they're verified (same as comparing security codes).
+  Future<void> _verifyFromCode(ContactCode code) async {
+    try {
+      final person = await widget.auth.lookupUser(code.username);
+      if (person.identityKey == null) return;
+      if (person.identityKey == code.publicKey) {
+        Identity.instance.contactsSeen([person]);
+        if (Identity.instance.pinFor(person.id)?.key == code.publicKey) {
+          Identity.instance.setVerified(person.id, true);
+          _snack('${person.name} is verified: the code matches their key');
+        }
+      } else {
+        _snack("This code doesn't match the key PingMe has for @${code.username}. "
+            "Compare security codes in their profile before trusting the chat.");
+      }
+    } catch (e) {
+      debugPrint('[NewChat] could not verify from the code: $e');
+    }
   }
 
   void _openChat(String conversationId) {
@@ -333,9 +365,12 @@ class _ChatTile extends StatelessWidget {
   }
 }
 
-/// Bottom sheet: type a username to start a chat.
+/// Bottom sheet: scan a QR code, find someone nearby, or type a username.
 class _NewChatSheet extends StatefulWidget {
-  const _NewChatSheet();
+  const _NewChatSheet({required this.me});
+
+  /// How you appear on Add nearby (null while signed out).
+  final NearbyCard? me;
 
   @override
   State<_NewChatSheet> createState() => _NewChatSheetState();
@@ -354,7 +389,20 @@ class _NewChatSheetState extends State<_NewChatSheet> {
     final name = _controller.text.trim().replaceFirst('@', '');
     if (name.isEmpty) return;
     HapticFeedback.lightImpact();
-    Navigator.of(context).pop(name);
+    Navigator.of(context).pop(ContactCode(username: name));
+  }
+
+  Future<void> _scan() async {
+    final code = await Navigator.of(context).push<ContactCode>(MaterialPageRoute(builder: (_) => const ScanQrScreen()));
+    if (code != null && mounted) Navigator.of(context).pop(code);
+  }
+
+  Future<void> _nearby() async {
+    final me = widget.me;
+    if (me == null) return;
+    final username =
+        await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => AddNearbyScreen(me: me)));
+    if (username != null && mounted) Navigator.of(context).pop(ContactCode(username: username));
   }
 
   @override
@@ -373,14 +421,26 @@ class _NewChatSheetState extends State<_NewChatSheet> {
         children: [
           Text('New chat', style: theme.textTheme.headlineSmall),
           const SizedBox(height: Space.xs),
-          Text(
-            'Ask your friend for their PingMe username.',
-            style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          const SizedBox(height: Space.lg),
+          Row(
+            children: [
+              Expanded(
+                child: _Option(icon: Icons.qr_code_scanner_rounded, label: 'Scan QR code', onTap: _scan),
+              ),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: _Option(icon: Icons.bluetooth_searching_rounded, label: 'Add nearby', onTap: _nearby),
+              ),
+            ],
           ),
           const SizedBox(height: Space.lg),
+          Text(
+            'Or type their PingMe username',
+            style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: Space.sm),
           TextField(
             controller: _controller,
-            autofocus: true,
             autocorrect: false,
             textInputAction: TextInputAction.go,
             decoration: const InputDecoration(
@@ -392,6 +452,36 @@ class _NewChatSheetState extends State<_NewChatSheet> {
           const SizedBox(height: Space.lg),
           FilledButton(onPressed: _submit, child: const Text('Start chat')),
         ],
+      ),
+    );
+  }
+}
+
+class _Option extends StatelessWidget {
+  const _Option({required this.icon, required this.label, required this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.primaryContainer,
+      borderRadius: BorderRadius.circular(Radii.md),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(Radii.md),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: Space.lg),
+          child: Column(
+            children: [
+              Icon(icon, color: scheme.onPrimaryContainer, size: 28),
+              const SizedBox(height: Space.sm),
+              Text(label, style: TextStyle(color: scheme.onPrimaryContainer, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
       ),
     );
   }

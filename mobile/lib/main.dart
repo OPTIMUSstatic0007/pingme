@@ -9,6 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import 'core/call_settings.dart';
 import 'core/server_discovery.dart';
 import 'screens/call_screen.dart';
+import 'screens/widgets/ongoing_call_bar.dart';
+import 'services/call/call_presence.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'services/identity/identity.dart';
@@ -64,6 +66,8 @@ class PingMeApp extends StatelessWidget {
         theme: AppTheme.light(),
         darkTheme: AppTheme.dark(),
         themeMode: themes.mode,
+        // "Tap to return to call" above every screen while a call is minimized.
+        builder: (context, child) => OngoingCallBar(child: child ?? const SizedBox.shrink()),
         home: const AuthGate(),
       ),
     );
@@ -186,6 +190,7 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
   bool _foreground = true;
   PushService? _push;
   bool _callScreenOpen = false;
+  late final CallScreenGuard _screenGuard;
 
   @override
   void initState() {
@@ -200,6 +205,14 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
       Identity.instance.publish(widget.auth); // in case it failed earlier
     };
     _calls.addListener(_showCallScreenWhenNeeded);
+    _screenGuard = CallScreenGuard(_calls);
+    // After this frame: the bar listening to it sits above this widget,
+    // and must not be told to rebuild in the middle of a build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      CallPresence.controller.value = _calls;
+      CallPresence.openScreen = _openCallScreen;
+    });
     WidgetsBinding.instance.addObserver(this);
     _startLocalMode();
     if (widget.realtime == null) _startIdentity();
@@ -325,16 +338,23 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
   /// Open the call screen for any new call, wherever the user is in the app.
   void _showCallScreenWhenNeeded() {
     final ringing = _calls.phase == CallPhase.outgoing || _calls.phase == CallPhase.incoming;
-    if (!ringing || _callScreenOpen) return;
+    if (ringing) _openCallScreen();
+  }
+
+  /// Show the call screen (a new call, or back from the bar at the top).
+  void _openCallScreen() {
+    if (_callScreenOpen || !_calls.isActive) return;
     final navigator = navigatorKey.currentState;
     if (navigator == null) {
       debugPrint('[Call] no navigator yet; call screen not opened');
       return;
     }
     _callScreenOpen = true;
-    navigator
-        .push(MaterialPageRoute(builder: (_) => CallScreen(controller: _calls)))
-        .whenComplete(() => _callScreenOpen = false);
+    CallPresence.screenOpen.value = true;
+    navigator.push(MaterialPageRoute(builder: (_) => CallScreen(controller: _calls))).whenComplete(() {
+      _callScreenOpen = false;
+      CallPresence.screenOpen.value = false;
+    });
   }
 
   /// Accept was tapped on the phone's incoming-call screen.
@@ -367,6 +387,11 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     _localCalls?.dispose();
     _local?.dispose();
     _calls.removeListener(_showCallScreenWhenNeeded);
+    _screenGuard.dispose();
+    if (CallPresence.controller.value == _calls) {
+      CallPresence.controller.value = null;
+      CallPresence.openScreen = null;
+    }
     _calls.dispose();
     _push?.dispose();
     _realtime.dispose();
