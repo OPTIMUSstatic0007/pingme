@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/auth/auth_service.dart';
 import '../services/blocks.dart';
+import '../services/local/local_mode.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -137,6 +138,24 @@ class SettingsSections extends StatelessWidget {
                 onChanged: (v) => _change(context, () => auth.updateSettings(notifyMessages: v)),
               ),
             ]),
+            if (LocalMode.current case final local?) ...[
+              const SectionLabel('Without internet'),
+              _Group(children: [
+                ListenableBuilder(
+                  listenable: local,
+                  builder: (context, _) => SwitchListTile(
+                    secondary: const Icon(Icons.wifi_tethering_rounded),
+                    title: const Text('Chat on the same Wi-Fi'),
+                    subtitle: const Text(
+                      "When PingMe can't reach the internet, message contacts on the same Wi-Fi or "
+                      "hotspot directly. Only people you've chatted with before, and encrypted.",
+                    ),
+                    value: local.enabled,
+                    onChanged: local.setEnabled,
+                  ),
+                ),
+              ]),
+            ],
             const SectionLabel('Account'),
             _Group(children: [
               ListTile(

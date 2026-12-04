@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +12,7 @@ import 'screens/call_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'services/identity/identity.dart';
+import 'services/local/local_mode.dart';
 import 'services/auth/auth_service.dart';
 import 'services/call/call_controller.dart';
 import 'services/call/call_media.dart';
@@ -151,6 +154,9 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
         iceConfigurationFrom(await widget.auth.authorizedGet('/calls/ice-servers') as Map<String, dynamic>),
     onCallUiShouldClose: PushService.endCallUi,
   );
+  late final LocalMode? _local = widget.realtime == null ? LocalMode(identity: Identity.instance) : null;
+  Timer? _offlineTimer;
+  bool _foreground = true;
   PushService? _push;
   bool _callScreenOpen = false;
 
@@ -168,6 +174,7 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     };
     _calls.addListener(_showCallScreenWhenNeeded);
     WidgetsBinding.instance.addObserver(this);
+    _startLocalMode();
     if (widget.realtime == null) _startIdentity();
     _startChats();
     _realtime.start();
@@ -189,6 +196,38 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     }
   }
 
+  /// Offline mode: talk to contacts on the same Wi-Fi while the server
+  /// can't be reached (after a few seconds, so a quick reconnect doesn't
+  /// start it) and the app is open.
+  Future<void> _startLocalMode() async {
+    final local = _local;
+    if (local == null) return;
+    LocalMode.current = local;
+    local
+      ..onFrame = _store.handleLocal
+      ..onPeerConnected = _store.localPeerConnected;
+    _store.attachLocal(local);
+    await local.load();
+    _realtime.addListener(_updateLocalMode);
+    _updateLocalMode();
+  }
+
+  void _updateLocalMode() {
+    final local = _local;
+    if (local == null) return;
+    final offline = !_realtime.isConnected && _foreground;
+    if (!offline) {
+      _offlineTimer?.cancel();
+      _offlineTimer = null;
+      local.want(false);
+    } else {
+      _offlineTimer ??= Timer(const Duration(seconds: 4), () {
+        _offlineTimer = null;
+        if (!_realtime.isConnected && _foreground) local.want(true);
+      });
+    }
+  }
+
   /// Saved chats first (instant, works offline), then the server's.
   Future<void> _startChats() async {
     try {
@@ -206,6 +245,8 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Android may kill a backgrounded app without warning: save first.
     if (state == AppLifecycleState.paused) _store.saveNow();
+    _foreground = state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
+    _updateLocalMode();
   }
 
   /// Open the call screen for any new call, wherever the user is in the app.
@@ -235,6 +276,7 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     People.instance.clear();
     BlockList.instance.attach(null);
     Identity.instance.detach();
+    await _local?.want(false);
     await _realtime.stop();
     await widget.auth.signOut(deviceToken: _push?.token);
   }
@@ -242,6 +284,10 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _realtime.removeListener(_updateLocalMode);
+    _offlineTimer?.cancel();
+    if (LocalMode.current == _local) LocalMode.current = null;
+    _local?.dispose();
     _calls.removeListener(_showCallScreenWhenNeeded);
     _calls.dispose();
     _push?.dispose();

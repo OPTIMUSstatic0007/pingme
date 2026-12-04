@@ -7,7 +7,9 @@ import 'chat_api.dart';
 import 'chat_cache.dart';
 import 'chat_models.dart';
 import '../../ui/people.dart';
+import '../blocks.dart';
 import '../identity/identity.dart';
+import '../local/local_mode.dart';
 
 /// Chat state for the signed-in user: chat list, messages, ticks, typing and
 /// the outbox of messages not yet confirmed by the server.
@@ -15,6 +17,11 @@ import '../identity/identity.dart';
 /// Messages are added on screen immediately (clock icon) and sent over /ws.
 /// If the connection is down they wait in the outbox and are re-sent when it
 /// comes back; the same client_id means the server never stores them twice.
+///
+/// Offline mode: while the server can't be reached, messages also go
+/// straight to the other phone if it is on the same Wi-Fi ([LocalChannel]).
+/// They stay in the outbox and still go to the server later; the other
+/// phone matches the server's copy to its local one by sender + client_id.
 class ChatStore extends ChangeNotifier {
   ChatStore({
     required this.api,
@@ -36,6 +43,9 @@ class ChatStore extends ChangeNotifier {
   ChatCache? _cache;
   final Duration saveDelay;
   Timer? _saveTimer;
+
+  /// Phone-to-phone link on the same Wi-Fi (offline mode), if running.
+  LocalChannel? _local;
 
   static const pageSize = 50;
   static const _typingTimeout = Duration(seconds: 6);
@@ -73,6 +83,8 @@ class ChatStore extends ChangeNotifier {
   // --- on-phone cache --------------------------------------------------------
 
   void attachCache(ChatCache cache) => _cache = cache;
+
+  void attachLocal(LocalChannel local) => _local = local;
 
   /// Show what the phone saved last time, before the network answers.
   Future<void> restore() async {
@@ -299,15 +311,22 @@ class ChatStore extends ChangeNotifier {
   }
 
   void sendTyping(String conversationId, bool typing) {
-    _sendFrame({
+    final frame = {
       'type': 'chat.typing',
       'payload': {'conversation_id': conversationId, 'typing': typing},
-    });
+    };
+    if (!_sendFrame(frame)) _sendToPeer(conversationId, {...frame, 'type': 'local.typing'});
   }
 
   bool _trySend(ChatMessage message) {
     // Signed when first sent (the key may still be loading right after start).
     message.signature ??= Identity.instance.sign(message);
+    final sent = _sendFrameFor(message);
+    if (!sent && message.deliveredAt == null) _sendLocal(message);
+    return sent;
+  }
+
+  bool _sendFrameFor(ChatMessage message) {
     return _sendFrame({
       'type': 'chat.send',
       'payload': {
@@ -318,6 +337,130 @@ class ChatStore extends ChangeNotifier {
         if (message.signature != null) 'signature': message.signature,
       },
     });
+  }
+
+  // --- offline mode: same Wi-Fi --------------------------------------------------
+
+  /// The other person in a 1-to-1 chat.
+  String? _peerOf(String conversationId) => conversation(conversationId)?.otherUser.id;
+
+  bool _sendToPeer(String conversationId, Map<String, dynamic> frame) {
+    final local = _local;
+    final peer = _peerOf(conversationId);
+    if (local == null || peer == null || !local.isConnected(peer)) return false;
+    if (BlockList.instance.isBlocked(peer)) return false;
+    return local.send(peer, frame);
+  }
+
+  void _sendLocal(ChatMessage message) {
+    final json = message.toJson()
+      ..remove('id')
+      ..remove('failed')
+      ..remove('error')
+      ..remove('delivered_at')
+      ..remove('read_at');
+    _sendToPeer(message.conversationId, {
+      'type': 'local.message',
+      'payload': {'message': json},
+    });
+  }
+
+  /// A contact on the same Wi-Fi just connected: give them what is waiting
+  /// for them, and tell them what we have read.
+  void localPeerConnected(String peerId) {
+    for (final m in List.of(_outbox)) {
+      if (m.deliveredAt == null && _peerOf(m.conversationId) == peerId) _sendLocal(m);
+    }
+    final open = _openConversation;
+    if (open != null && _peerOf(open) == peerId) _markRead(open);
+    notifyListeners();
+  }
+
+  /// A frame from a contact over the Wi-Fi link. [peerId] is proven by the
+  /// link's handshake, so anything claiming to be from someone else, or for
+  /// a chat that isn't with them, is ignored.
+  void handleLocal(String peerId, Map<String, dynamic> frame) {
+    if (BlockList.instance.isBlocked(peerId)) return;
+    final payload = (frame['payload'] as Map?)?.cast<String, dynamic>() ?? const {};
+    try {
+      switch (frame['type']) {
+        case 'local.message':
+          _onLocalMessage(peerId, (payload['message'] as Map).cast<String, dynamic>());
+        case 'local.delivered':
+        case 'local.read':
+          final conversationId = payload['conversation_id'] as String;
+          if (_peerOf(conversationId) != peerId) return;
+          final ids = (payload['client_ids'] as List).cast<String>().toSet();
+          final now = DateTime.now();
+          for (final m in _messages[conversationId] ?? const <ChatMessage>[]) {
+            if (m.senderId != myId || !ids.contains(m.clientId)) continue;
+            m.deliveredAt ??= now;
+            if (frame['type'] == 'local.read') m.readAt ??= now;
+          }
+        case 'local.typing':
+          if (_peerOf(payload['conversation_id'] as String) != peerId) return;
+          _onTyping(payload);
+        default:
+          return;
+      }
+    } catch (e) {
+      debugPrint('[ChatStore] bad local frame from $peerId: $e');
+      return;
+    }
+    notifyListeners();
+  }
+
+  void _onLocalMessage(String peerId, Map<String, dynamic> json) {
+    final message = ChatMessage.fromCache({...json, 'id': null, 'failed': false})
+      ..deliveredAt = null
+      ..readAt = null;
+    final conversationId = message.conversationId;
+    if (message.senderId != peerId || _peerOf(conversationId) != peerId) return;
+    final list = _messages[conversationId] ??= [];
+    final isNew = list.every((m) => !(m.senderId == peerId && m.clientId == message.clientId));
+    if (isNew) {
+      list.add(message);
+      list.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    }
+    _sendToPeer(conversationId, {
+      'type': 'local.delivered',
+      'payload': {
+        'conversation_id': conversationId,
+        'client_ids': [message.clientId],
+      },
+    });
+    if (!isNew) return;
+    final chat = conversation(conversationId)!;
+    chat.lastMessage = message;
+    chat.updatedAt = message.createdAt;
+    _typing.remove(conversationId)?.cancel();
+    if (_openConversation == conversationId) {
+      _markRead(conversationId);
+    } else {
+      chat.unreadCount++;
+    }
+    _sortConversations();
+  }
+
+  /// The server's copy of a message we first got over Wi-Fi.
+  ChatMessage? _localCopyOf(ChatMessage fromServer) =>
+      (_messages[fromServer.conversationId] ?? const <ChatMessage>[])
+          .where((m) => m.id == null && m.senderId == fromServer.senderId && m.clientId == fromServer.clientId)
+          .firstOrNull;
+
+  /// Give a Wi-Fi copy its server id. If it was already read here, tell the
+  /// server, so the sender's ticks are right on the server too.
+  void _adoptServerCopy(ChatMessage local, ChatMessage fromServer) {
+    local
+      ..id = fromServer.id
+      ..createdAt = fromServer.createdAt;
+    _seenIds.add(fromServer.id!);
+    if (local.readAt != null && fromServer.readAt == null) {
+      _sendFrame({
+        'type': 'chat.read',
+        'payload': {'conversation_id': local.conversationId, 'up_to_message_id': local.id},
+      });
+    }
   }
 
   // --- server events ---------------------------------------------------------
@@ -358,8 +501,9 @@ class ChatStore extends ChangeNotifier {
       local
         ..id = saved.id
         ..createdAt = saved.createdAt
-        ..deliveredAt = saved.deliveredAt
-        ..readAt = saved.readAt
+        // Keep ticks from the Wi-Fi link if the server has none yet.
+        ..deliveredAt = saved.deliveredAt ?? local.deliveredAt
+        ..readAt = saved.readAt ?? local.readAt
         ..failed = false;
       _outbox.remove(local);
     } else if (list.every((m) => m.id != saved.id)) {
@@ -371,7 +515,11 @@ class ChatStore extends ChangeNotifier {
   void _onIncoming(Map<String, dynamic> payload) {
     final message = ChatMessage.fromJson((payload['message'] as Map).cast<String, dynamic>());
     final list = _messages[message.conversationId];
-    final isNew = _seenIds.add(message.id!) && (list == null || list.every((m) => m.id != message.id));
+    final localCopy = _localCopyOf(message);
+    if (localCopy != null) _adoptServerCopy(localCopy, message);
+    final isNew = localCopy == null &&
+        _seenIds.add(message.id!) &&
+        (list == null || list.every((m) => m.id != message.id));
     if (list != null && isNew) {
       list.add(message);
       list.sort((a, b) => a.createdAt.compareTo(b.createdAt));
@@ -390,6 +538,7 @@ class ChatStore extends ChangeNotifier {
       loadConversations(); // a chat we have not seen yet
       return;
     }
+    if (localCopy != null) return; // already shown and counted
     conversation.lastMessage = message;
     conversation.updatedAt = message.createdAt;
     _typing.remove(message.conversationId)?.cancel();
@@ -465,6 +614,24 @@ class ChatStore extends ChangeNotifier {
         }
       }
     }
+    // Messages that came over Wi-Fi have no server id yet: tell the phone.
+    final unreadLocal = [
+      for (final m in list)
+        if (m.senderId != myId && m.id == null && m.readAt == null) m,
+    ];
+    if (unreadLocal.isNotEmpty &&
+        _sendToPeer(conversationId, {
+          'type': 'local.read',
+          'payload': {
+            'conversation_id': conversationId,
+            'client_ids': [for (final m in unreadLocal) m.clientId],
+          },
+        })) {
+      final now = DateTime.now();
+      for (final m in unreadLocal) {
+        m.readAt = now;
+      }
+    }
     conversation(conversationId)?.unreadCount = 0;
   }
 
@@ -473,7 +640,10 @@ class ChatStore extends ChangeNotifier {
     final byId = {for (final m in list) if (m.id != null) m.id!: m};
     for (final fresh in page) {
       final mine = byId[fresh.id];
-      if (mine == null) {
+      final localCopy = mine == null ? _localCopyOf(fresh) : null;
+      if (localCopy != null) {
+        _adoptServerCopy(localCopy, fresh);
+      } else if (mine == null) {
         list.add(fresh);
       } else {
         // The server's ticks are newer than the saved copy.
