@@ -1,28 +1,39 @@
 import 'package:flutter/material.dart';
 
-/// PingMe's look: one brand palette, light and dark, shared by every screen.
+/// PingMe's look: the greens of the "Ping P" logo, light and dark,
+/// shared by every screen.
 abstract final class Brand {
-  static const indigo = Color(0xFF5B5BF0);
-  static const violet = Color(0xFF8B5CF6);
-  static const sky = Color(0xFF7DD3FC);
+  /// Logo green: buttons, links, the selected tab (light mode).
+  static const primary = Color(0xFF0C7A5F);
+
+  /// Logo tile green: sent bubbles end, call screen.
+  static const deep = Color(0xFF0C5045);
+
+  /// Logo lime: read ticks, highlights; the primary colour in dark mode.
+  static const lime = Color(0xFFC9F560);
+
+  /// Logo ink: headings.
+  static const ink = Color(0xFF0B2E2A);
+
+  /// Accept call, connected.
   static const green = Color(0xFF22C55E);
   static const red = Color(0xFFEF4444);
 
-  /// Sent bubbles, primary buttons, the call screen glow.
+  /// Sent bubbles, the send button.
   static const gradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [indigo, violet],
+    colors: [primary, deep],
   );
 
   /// Avatar colours, picked from the name so a person always gets the same one.
   static const avatarPairs = <(Color, Color)>[
-    (Color(0xFF6366F1), Color(0xFF8B5CF6)),
-    (Color(0xFF0EA5E9), Color(0xFF6366F1)),
+    (Color(0xFF10B981), Color(0xFF0C7A5F)),
+    (Color(0xFF0EA5E9), Color(0xFF0C7A5F)),
     (Color(0xFF14B8A6), Color(0xFF0EA5E9)),
     (Color(0xFF22C55E), Color(0xFF14B8A6)),
     (Color(0xFFF59E0B), Color(0xFFEF4444)),
-    (Color(0xFFEC4899), Color(0xFF8B5CF6)),
+    (Color(0xFF84CC16), Color(0xFF0C7A5F)),
     (Color(0xFFF97316), Color(0xFFEC4899)),
   ];
 }
@@ -51,18 +62,21 @@ abstract final class AppTheme {
   static ThemeData _build(Brightness brightness) {
     final dark = brightness == Brightness.dark;
     final scheme = ColorScheme.fromSeed(
-      seedColor: Brand.indigo,
+      seedColor: Brand.primary,
       brightness: brightness,
-      primary: dark ? const Color(0xFF8E8CFF) : Brand.indigo,
-      surface: dark ? const Color(0xFF0E0F17) : const Color(0xFFF7F7FB),
+      primary: dark ? Brand.lime : Brand.primary,
+      onPrimary: dark ? Brand.ink : Colors.white,
+      secondary: dark ? const Color(0xFF7FD6B4) : Brand.deep,
+      surface: dark ? const Color(0xFF0A1412) : const Color(0xFFF2F7F3),
+      onSurface: dark ? const Color(0xFFE6EFEA) : Brand.ink,
       error: Brand.red,
     ).copyWith(
-      surfaceContainerLowest: dark ? const Color(0xFF08090F) : Colors.white,
-      surfaceContainerLow: dark ? const Color(0xFF14151F) : const Color(0xFFF1F1F7),
-      surfaceContainer: dark ? const Color(0xFF191A26) : const Color(0xFFEDEDF5),
-      surfaceContainerHigh: dark ? const Color(0xFF20212F) : const Color(0xFFE7E7F1),
-      surfaceContainerHighest: dark ? const Color(0xFF292A3A) : const Color(0xFFE0E0EC),
-      outlineVariant: dark ? const Color(0xFF2A2B3A) : const Color(0xFFE2E2EC),
+      surfaceContainerLowest: dark ? const Color(0xFF060D0B) : Colors.white,
+      surfaceContainerLow: dark ? const Color(0xFF101D1A) : const Color(0xFFEAF1EC),
+      surfaceContainer: dark ? const Color(0xFF142320) : const Color(0xFFE4ECE6),
+      surfaceContainerHigh: dark ? const Color(0xFF1A2B27) : const Color(0xFFDDE7E0),
+      surfaceContainerHighest: dark ? const Color(0xFF22352F) : const Color(0xFFD5E0D8),
+      outlineVariant: dark ? const Color(0xFF213430) : const Color(0xFFD6E2DA),
     );
 
     final base = ThemeData(useMaterial3: true, colorScheme: scheme, brightness: brightness);

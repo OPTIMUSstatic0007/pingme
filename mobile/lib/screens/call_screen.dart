@@ -120,13 +120,13 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.light,
         child: Scaffold(
-          backgroundColor: const Color(0xFF0B0B1A),
+          backgroundColor: const Color(0xFF06140F),
           body: DecoratedBox(
             decoration: const BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Color(0xFF2A2470), Color(0xFF14123A), Color(0xFF0B0B1A)],
+                colors: [Color(0xFF0F4A3F), Color(0xFF0A2B25), Color(0xFF06140F)],
                 stops: [0, 0.45, 1],
               ),
             ),
@@ -290,7 +290,7 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.light,
         child: Scaffold(
-          backgroundColor: const Color(0xFF0B0B1A),
+          backgroundColor: const Color(0xFF06140F),
           body: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => setState(() => _controlsVisible = !_controlsVisible),
@@ -465,7 +465,7 @@ class _NoVideo extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Color(0xFF2A2470), Color(0xFF14123A), Color(0xFF0B0B1A)],
+          colors: [Color(0xFF0F4A3F), Color(0xFF0A2B25), Color(0xFF06140F)],
           stops: [0, 0.45, 1],
         ),
       ),
@@ -510,7 +510,7 @@ class _SmallButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final background = color ?? (selected ? Colors.white : Colors.white.withValues(alpha: 0.16));
-    final foreground = color != null ? Colors.white : (selected ? const Color(0xFF14123A) : Colors.white);
+    final foreground = color != null ? Colors.white : (selected ? const Color(0xFF0A2B25) : Colors.white);
     return Tooltip(
       message: tooltip,
       child: Material(
@@ -550,7 +550,7 @@ class _Ring extends StatelessWidget {
         height: size,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: Brand.violet.withValues(alpha: 0.28 * (1 - progress)),
+          color: Brand.lime.withValues(alpha: 0.28 * (1 - progress)),
         ),
       ),
     );
@@ -575,7 +575,7 @@ class _RoundButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final background = color ?? (selected ? Colors.white : Colors.white.withValues(alpha: 0.14));
-    final foreground = color != null ? Colors.white : (selected ? const Color(0xFF14123A) : Colors.white);
+    final foreground = color != null ? Colors.white : (selected ? const Color(0xFF0A2B25) : Colors.white);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
