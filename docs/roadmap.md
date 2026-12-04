@@ -4,7 +4,7 @@ PingMe is an app-to-app calling and messaging app. The core use case: a person w
 
 **Budget rule for V1: zero spend.** Everything in V1 runs on free tiers or on our own server. Anything that needs paid storage or paid accounts moves to V2.
 
-_Last updated: 3 Dec 2026 (live through Cloudflare Tunnel)_
+_Last updated: 4 Dec 2026 (server on the Moto G34, nightly backups)_
 
 ---
 
@@ -12,21 +12,15 @@ _Last updated: 3 Dec 2026 (live through Cloudflare Tunnel)_
 
 | Area | Status |
 |---|---|
-| Auth: register, login, `GET /users/me` | Done |
-| Refresh tokens stored (hashed) | Half done: no `/auth/refresh`, no logout |
-| Conversations (1-to-1): create, list, get | Done (REST) |
-| Messages: send, list, mark read | Done (REST only, not real-time) |
-| WebSocket signaling relay `/ws/{user_id}` | Done, **no authentication** |
-| WebRTC mic, PeerConnection, offer/answer | Done |
-| ICE candidate exchange, P2P audio | Done (`feature/ice-candidates`) |
-| Call invitation: call / accept / reject / cancel | Done (`feature/call-lifecycle`) |
-| Hangup, cleanup, audio routing | Done (`feature/sprint-7.2-call-cleanup`) |
-| In-call controls, call timer (Sprint 7.3) | In progress, uncommitted |
-| App UI (login, chats, contacts) | Not started (test screens only) |
-| Push notifications / ring when app closed | Not started |
-| README, docker-compose, CI, tests | Done (Phase 0) |
-
-`main` is behind `develop`. Merge `develop` into `main` once Phase 0 is merged.
+| Auth, refresh tokens, Google sign-in | Done |
+| Real-time chat over WebSocket: ticks, typing, reply, delete, online / last seen | Done |
+| Voice and video calls (WebRTC), ring when the app is closed (FCM) | Done |
+| App UI: chats, profile, settings, privacy, blocking, green theme | Done |
+| Identity keys, signed messages, security codes (Phase 10A) | Done |
+| Server | Live on our own Moto G34 (Termux + Tailscale Funnel), since 4 Dec 2026 |
+| Nightly encrypted backups (Phase 7) | Done: phone, PC and Google Drive |
+| End-to-end message encryption | Next |
+| Photos and PDFs (Phase 11), offline mode (Phase 10B to F) | Planned |
 
 ---
 
@@ -34,7 +28,7 @@ _Last updated: 3 Dec 2026 (live through Cloudflare Tunnel)_
 
 Goal: anyone can clone the repo and run it.
 
-- [ ] Finish and commit Sprint 7.3 (in-call controls, `call_timer.dart`)
+- [x] Finish and commit Sprint 7.3 (in-call controls, `call_timer.dart`)
 - [x] Add `PyJWT` and `websockets` to `requirements.txt`; drop unused `python-jose`, `loguru`, `redis`, `python-multipart`
 - [x] `requirements.txt` saved as UTF-8 with direct dependencies only; duplicate root file removed
 - [x] Remove Windows-only pins (`win32_setctime`)
@@ -49,7 +43,7 @@ Goal: anyone can clone the repo and run it.
 - [x] Fix the broken Flutter `widget_test.dart`
 - [x] Backend tests (pytest: smoke + API flow) and ruff lint
 - [x] CI on GitHub Actions: backend lint + tests on Postgres, `flutter analyze` + `flutter test`, Docker build
-- [ ] Merge `develop` into `main`
+- [x] Merge `develop` into `main`
 
 ## Phase 1: Security baseline
 
@@ -95,7 +89,7 @@ App side (after Sprint 7.3 is committed, it touches the same files):
 - [x] Fetch `/calls/ice-servers` before each call instead of the hardcoded STUN list
 - [x] Show the server's reasons (busy, no answer, offline, declined) to the user
 - [ ] ICE restart when Wi-Fi switches or drops mid-call
-- [ ] Video calls (camera track, toggle, front/back switch); send `{"video": true}` in the call invite
+- [x] Video calls (camera track, toggle, front/back switch); send `{"video": true}` in the call invite
 - [ ] Low-data mode (Opus at lower bitrate)
 
 Infrastructure:
@@ -145,7 +139,7 @@ App side:
 - [x] App opens offline with the saved profile instead of the login screen
 
 Later:
-- [ ] Online / last seen (with a privacy toggle)
+- [x] Online / last seen (with a privacy toggle)
 
 ## Phase 5: App UI
 
@@ -156,19 +150,20 @@ Later:
 - [ ] **Add contact by QR code** (scan the other person's QR) and by username search
 - [x] Chat list (last message, time, unread badge, newest first) and chat screen (bubbles, ticks, typing, older messages on scroll)
 - [x] Start a chat by username
-- [ ] Contact list
+- [ ] Contact list (chats start from a username today)
 - [x] Call screens: outgoing, incoming, in-call, ended (with the reason); call from a chat
 - [x] Call history screen with call back
-- [ ] Profile and settings (name, avatar initials, privacy, notifications)
-- [ ] Block and report user
-- [ ] Dark / light theme
+- [x] Profile and settings (name, avatar initials, privacy, notifications)
+- [x] Block user
+- [ ] Report user
+- [x] Dark / light theme
 
 ## Phase 6: Security layer (end-to-end encryption)
 
 - [ ] Calls: already encrypted by WebRTC (DTLS-SRTP). Add a **safety number / verify screen** so users can confirm no one is in the middle
 - [ ] Messages: end-to-end encryption with the Signal protocol (`libsignal` or a Dart port). Server stores only ciphertext
-- [ ] Device keys stored in Android Keystore (`flutter_secure_storage`)
-- [ ] Tokens stored in secure storage, not shared preferences
+- [x] Device keys stored in Android Keystore (`flutter_secure_storage`): identity keys, Phase 10A
+- [x] Tokens stored in secure storage, not shared preferences
 - [ ] App lock (PIN / fingerprint) optional
 - [ ] Certificate pinning for the API
 - [ ] Release builds: R8/minify on, no debug logs, `usesCleartextTraffic=false`
@@ -176,20 +171,24 @@ Later:
 
 ## Phase 7: Backups (free)
 
+How it works and how to restore: [docs/backups.md](backups.md).
+
 **Server backups**
-- [ ] Nightly `pg_dump` via cron
-- [ ] Encrypt each dump with `age` before it leaves the server
-- [ ] Upload with `rclone` to a free destination: Google Drive (15 GB, no card needed)
-- [ ] Keep a second copy on a home machine (3-2-1 rule: 3 copies, 2 places, 1 off-site)
-- [ ] Retention: 7 daily, 4 weekly, 3 monthly
-- [ ] **Monthly restore test** into a throwaway database. An untested backup does not count
-- [ ] Back up config too: `.env`, coturn config, nginx config (encrypted)
+- [x] Nightly `pg_dump` via cron
+- [x] Encrypt each dump with `age` before it leaves the server
+- [x] Upload with `rclone` to a free destination: Google Drive (15 GB, no card needed)
+- [x] Keep a second copy on a home machine (3-2-1 rule: 3 copies, 2 places, 1 off-site)
+- [x] Retention: 7 daily, 4 weekly, 3 monthly
+- [x] **Restore test** into a throwaway database. An untested backup does not count. Runs every night as part of the backup, and the PC checks the newest copy decrypts
+- [x] Back up config too: `.env`, coturn config, nginx config (encrypted)
 
 **User chat backups (no cost to us)**
 - [ ] Encrypted chat backup to the user's **own Google Drive** (app data folder), protected by a user passphrase, like WhatsApp
 - [ ] Restore on a new phone after login + passphrase
 
 ## Phase 8: Deployment on our own PC (free, no credit card)
+
+> **Update 4 Dec 2026:** the server moved from the PC to a spare Moto G34 running Termux, reached through Tailscale Funnel (`pingme-moto.tail1ae30a.ts.net`). The PC items below are kept for reference.
 
 Chosen setup: the backend runs on our own PC, and Cloudflare Tunnel gives it a public HTTPS/WSS address. No card needed anywhere.
 
@@ -232,9 +231,9 @@ Later options if we outgrow the PC: Azure for Students ($100/year credit with a 
 The app gets three ways to deliver a message and picks the best one available: **server** (internet), **same Wi-Fi / hotspot** (no internet), **nearby** (no network at all). Messages keep the same `client_id`, so anything sent locally is uploaded and de-duplicated when the server is reachable again. Each chat shows a small chip: "via internet", "via Wi-Fi" or "nearby".
 
 **A. Identity keys (shared with Phase 6)**
-- [ ] Each device creates a key pair (Ed25519 for signing, X25519 for encryption), private key in Android Keystore
-- [ ] Public keys exchanged and pinned while online; safety number screen to verify a contact
-- [ ] Every message signed, so a phone can trust a sender without the server
+- [x] Each device creates a key pair (Ed25519 for signing; X25519 comes with end-to-end encryption), private key in Android Keystore
+- [x] Public keys exchanged and pinned while online; safety number screen to verify a contact
+- [x] Every message signed, so a phone can trust a sender without the server
 
 **B. Same Wi-Fi / hotspot mode** (one phone's hotspot is enough, no router needed)
 - [ ] Discover PingMe phones on the local network with mDNS / NSD (`bonsoir` or `nsd`)
