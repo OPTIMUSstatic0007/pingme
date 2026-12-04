@@ -1,11 +1,16 @@
 import 'dart:async';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../services/call/call_controller.dart';
 import '../services/chat/chat_models.dart';
 import '../services/chat/chat_store.dart';
+import '../services/chat/media_files.dart';
+import 'widgets/media_view.dart';
 import '../services/realtime/realtime_service.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -121,6 +126,85 @@ class _ChatScreenState extends State<ChatScreen> {
         _replyTo = null;
       });
     }
+    _stopTyping();
+    _jumpToLatest();
+  }
+
+  /// Pick a photo (gallery or camera) or a PDF and send it. Text already in
+  /// the box goes with it as the caption.
+  Future<void> _attach() async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Photo from gallery'),
+              onTap: () => Navigator.pop(context, 'gallery'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Take a photo'),
+              onTap: () => Navigator.pop(context, 'camera'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.picture_as_pdf_outlined),
+              title: const Text('PDF document'),
+              onTap: () => Navigator.pop(context, 'pdf'),
+            ),
+            const SizedBox(height: Space.sm),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    String? path;
+    String? name;
+    try {
+      if (choice == 'pdf') {
+        const pdf = XTypeGroup(
+          label: 'PDF',
+          extensions: ['pdf'],
+          mimeTypes: ['application/pdf'],
+          uniformTypeIdentifiers: ['com.adobe.pdf'],
+        );
+        final file = await openFile(acceptedTypeGroups: const [pdf]);
+        path = file?.path;
+        name = file?.name;
+      } else {
+        if (choice == 'camera' && !await Permission.camera.request().isGranted) {
+          _toast('PingMe needs the camera to take a photo.');
+          return;
+        }
+        // Resized and compressed on the phone, so it sends quickly.
+        final file = await ImagePicker().pickImage(
+          source: choice == 'camera' ? ImageSource.camera : ImageSource.gallery,
+          maxWidth: 2048,
+          maxHeight: 2048,
+          imageQuality: 82,
+        );
+        path = file?.path;
+      }
+    } on PlatformException catch (e) {
+      _toast(e.message ?? "Couldn't open that.");
+      return;
+    }
+    if (path == null || !mounted) return;
+    try {
+      await _store.sendMedia(widget.conversationId, path, name: name, caption: _input.text, replyTo: _replyTo);
+    } on MediaFileError catch (e) {
+      _toast(e.message);
+      return;
+    }
+    HapticFeedback.lightImpact();
+    _input.clear();
+    setState(() {
+      _hasText = false;
+      _replyTo = null;
+    });
     _stopTyping();
     _jumpToLatest();
   }
@@ -408,6 +492,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 mine: message.senderId == _store.myId,
                                 otherName: title,
                                 myId: _store.myId,
+                                store: _store,
                                 highlighted: message.id != null && message.id == _highlighted,
                                 firstInGroup: row.first,
                                 lastInGroup: row.last,
@@ -456,7 +541,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           ? const SizedBox(width: double.infinity)
                           : _ReplyBar(
                               name: _replyTo!.senderId == _store.myId ? 'yourself' : title,
-                              text: _replyTo!.content,
+                              text: _replyTo!.preview,
                               onClose: () => setState(() => _replyTo = null),
                             ),
                     ),
@@ -465,6 +550,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       hasText: _hasText,
                       onChanged: _onTextChanged,
                       onSend: _send,
+                      onAttach: _attach,
                     ),
                   ],
                 ),
@@ -561,6 +647,7 @@ class _Bubble extends StatelessWidget {
     required this.mine,
     required this.otherName,
     required this.myId,
+    required this.store,
     required this.highlighted,
     required this.firstInGroup,
     required this.lastInGroup,
@@ -573,6 +660,7 @@ class _Bubble extends StatelessWidget {
   final bool mine;
   final String otherName;
   final String myId;
+  final ChatStore store;
   final bool highlighted;
   final bool firstInGroup;
   final bool lastInGroup;
@@ -650,11 +738,18 @@ class _Bubble extends StatelessWidget {
                       ),
                     ],
                   )
-                else
-                  Text(
-                    message.content,
-                    style: TextStyle(color: foreground, fontSize: 15.5, height: 1.3),
-                  ),
+                else ...[
+                  if (message.media != null)
+                    Padding(
+                      padding: EdgeInsets.only(bottom: message.content.isEmpty ? 2 : 6),
+                      child: MediaView(message: message, store: store, mine: mine),
+                    ),
+                  if (message.content.isNotEmpty)
+                    Text(
+                      message.content,
+                      style: TextStyle(color: foreground, fontSize: 15.5, height: 1.3),
+                    ),
+                ],
                 const SizedBox(height: 3),
                 Row(
                   mainAxisSize: MainAxisSize.min,
@@ -738,7 +833,7 @@ class _Quote extends StatelessWidget {
             Text(name, style: TextStyle(color: accent, fontWeight: FontWeight.w700, fontSize: 12.5)),
             const SizedBox(height: 1),
             Text(
-              quote.deleted ? 'This message was deleted' : quote.content,
+              quote.deleted ? 'This message was deleted' : quote.preview,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -909,12 +1004,14 @@ class _Composer extends StatelessWidget {
     required this.hasText,
     required this.onChanged,
     required this.onSend,
+    required this.onAttach,
   });
 
   final TextEditingController controller;
   final bool hasText;
   final ValueChanged<String> onChanged;
   final VoidCallback onSend;
+  final VoidCallback onAttach;
 
   @override
   Widget build(BuildContext context) {
@@ -927,10 +1024,15 @@ class _Composer extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.sm, Space.sm),
+          padding: const EdgeInsets.fromLTRB(Space.xs, Space.sm, Space.sm, Space.sm),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
+              IconButton(
+                tooltip: 'Send a photo or PDF',
+                onPressed: onAttach,
+                icon: Icon(Icons.attach_file_rounded, color: scheme.onSurfaceVariant),
+              ),
               Expanded(
                 child: TextField(
                   controller: controller,

@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'chat_api.dart';
 import 'chat_cache.dart';
 import 'chat_models.dart';
+import 'media_files.dart';
+import '../api/api_client.dart' show ApiException;
 import '../../ui/people.dart';
 import '../blocks.dart';
 import '../identity/identity.dart';
@@ -29,10 +31,12 @@ class ChatStore extends ChangeNotifier {
     required bool Function(Map<String, dynamic> frame) sendFrame,
     Random? random,
     ChatCache? cache,
+    MediaFiles? mediaFiles,
     this.saveDelay = const Duration(milliseconds: 500),
   })  : _sendFrame = sendFrame,
         _random = random ?? Random.secure(),
-        _cache = cache;
+        _cache = cache,
+        mediaFiles = mediaFiles ?? AppMediaFiles();
 
   final ChatApi api;
   final String myId;
@@ -46,6 +50,18 @@ class ChatStore extends ChangeNotifier {
 
   /// Phone-to-phone link on the same Wi-Fi (offline mode), if running.
   LocalChannel? _local;
+
+  /// Photos and PDFs on this phone.
+  final MediaFiles mediaFiles;
+
+  /// Messages whose file is being uploaded (by client id).
+  final Set<String> _uploading = {};
+
+  /// Downloads in progress (by client id).
+  final Map<String, Future<String?>> _downloads = {};
+
+  /// Why a file couldn't be shown (by client id).
+  final Map<String, String> _mediaErrors = {};
 
   static const pageSize = 50;
   static const _typingTimeout = Duration(seconds: 6);
@@ -209,6 +225,117 @@ class ChatStore extends ChangeNotifier {
 
   // --- sending ---------------------------------------------------------------
 
+  bool isUploading(ChatMessage message) => _uploading.contains(message.clientId);
+  bool isDownloading(ChatMessage message) => _downloads.containsKey(message.clientId);
+  String? mediaError(ChatMessage message) => _mediaErrors[message.clientId];
+
+  /// Send a photo or PDF from [path] (a picked file), with an optional
+  /// caption. The file is copied into the app first, so it stays on this
+  /// phone. Throws [MediaFileError] for a file that can't be sent.
+  Future<void> sendMedia(
+    String conversationId,
+    String path, {
+    String? name,
+    String caption = '',
+    ChatMessage? replyTo,
+  }) async {
+    final file = await mediaFiles.import(path);
+    final message = ChatMessage(
+      clientId: _newClientId(),
+      conversationId: conversationId,
+      senderId: myId,
+      content: caption.trim(),
+      createdAt: DateTime.now(),
+      replyTo: replyTo?.id == null || replyTo!.deleted ? null : ReplyPreview.of(replyTo),
+      media: MediaInfo(
+        kind: file.kind,
+        contentType: file.contentType,
+        size: file.size,
+        sha256: file.sha256,
+        name: file.kind == 'pdf' ? name : null,
+        localPath: file.path,
+      ),
+    );
+    (_messages[conversationId] ??= []).add(message);
+    _outbox.add(message);
+    _touchConversation(conversationId, message);
+    _trySend(message);
+    notifyListeners();
+  }
+
+  Future<void> _upload(ChatMessage message) async {
+    final media = message.media!;
+    if (!_uploading.add(message.clientId)) return;
+    notifyListeners();
+    try {
+      final bytes = await mediaFiles.read(media.localPath!);
+      final saved = await api.uploadMedia(message.conversationId, bytes, name: media.name);
+      if (saved.sha256 != media.sha256) throw ApiException(422, 'The upload was damaged. Try again.');
+      media.adopt(saved);
+      _uploading.remove(message.clientId);
+      if (_outbox.contains(message)) _trySend(message);
+    } on ApiException catch (e) {
+      // The server refused the file: retrying won't help (401 is retried
+      // by the auth layer; 408/429 and 5xx are temporary).
+      if (e.statusCode >= 400 && e.statusCode < 500 && e.statusCode != 408 && e.statusCode != 429) {
+        message
+          ..failed = true
+          ..error = e.message;
+        _outbox.remove(message);
+      }
+    } catch (e) {
+      // No connection: it stays in the outbox and is retried on reconnect.
+      debugPrint('[ChatStore] upload waiting: $e');
+    } finally {
+      _uploading.remove(message.clientId);
+      notifyListeners();
+    }
+  }
+
+  /// This phone's copy of a message's photo or PDF, downloading it if
+  /// needed. Null if it can't be had ([mediaError] says why).
+  Future<String?> mediaPath(ChatMessage message) async {
+    final media = message.media;
+    if (media == null) return null;
+    final local = media.localPath;
+    if (local != null && await mediaFiles.exists(local)) return local;
+    if (media.id == null) return null;
+    if (!media.available) {
+      _mediaErrors[message.clientId] = 'No longer on the server. Files are kept there for 48 hours.';
+      return null;
+    }
+    return _downloads[message.clientId] ??= _download(message).whenComplete(() {
+      _downloads.remove(message.clientId);
+      notifyListeners();
+    });
+  }
+
+  Future<String?> _download(ChatMessage message) async {
+    final media = message.media!;
+    _mediaErrors.remove(message.clientId);
+    notifyListeners();
+    try {
+      final bytes = await api.downloadMedia(media.id!);
+      if (sha256Hex(bytes) != media.sha256) {
+        // Not the file the sender signed.
+        _mediaErrors[message.clientId] = 'This file was changed on the way, so it was not saved.';
+        return null;
+      }
+      final path = await mediaFiles.save(media.id!, media.kind, bytes);
+      media.localPath = path;
+      return path;
+    } on ApiException catch (e) {
+      if (e.statusCode == 410) media.available = false;
+      _mediaErrors[message.clientId] = e.statusCode == 410
+          ? 'No longer on the server. Files are kept there for 48 hours.'
+          : 'Couldn\'t download. Tap to try again.';
+      return null;
+    } catch (_) {
+      _mediaErrors[message.clientId] = 'Couldn\'t download. Tap to try again.';
+      return null;
+    }
+  }
+
   void send(String conversationId, String text, {ChatMessage? replyTo}) {
     final content = text.trim();
     if (content.isEmpty) return;
@@ -298,7 +425,12 @@ class ChatStore extends ChangeNotifier {
 
   void _applyDeleted(String conversationId, String messageId, DateTime at) {
     for (final m in _messages[conversationId] ?? const <ChatMessage>[]) {
-      if (m.id == messageId) m.markDeleted(at);
+      if (m.id == messageId) {
+        // The sender took it back: remove this phone's copy of the file too.
+        final file = m.media?.localPath;
+        if (file != null) mediaFiles.delete(file);
+        m.markDeleted(at);
+      }
       final quoted = m.replyTo;
       if (quoted != null && quoted.id == messageId) {
         quoted
@@ -321,6 +453,12 @@ class ChatStore extends ChangeNotifier {
   bool _trySend(ChatMessage message) {
     // Signed when first sent (the key may still be loading right after start).
     message.signature ??= Identity.instance.sign(message);
+    final media = message.media;
+    if (media != null && media.id == null) {
+      // The file goes up first; the message follows once it has an id.
+      _upload(message);
+      return false;
+    }
     final sent = _sendFrameFor(message);
     if (!sent && message.deliveredAt == null) _sendLocal(message);
     return sent;
@@ -335,6 +473,7 @@ class ChatStore extends ChangeNotifier {
         'content': message.content,
         if (message.replyTo != null) 'reply_to_id': message.replyTo!.id,
         if (message.signature != null) 'signature': message.signature,
+        if (message.media?.id != null) 'media_id': message.media!.id,
       },
     });
   }
@@ -353,6 +492,8 @@ class ChatStore extends ChangeNotifier {
   }
 
   void _sendLocal(ChatMessage message) {
+    // Files don't go over the Wi-Fi link yet; they wait for the server.
+    if (message.media != null) return;
     final json = message.toJson()
       ..remove('id')
       ..remove('failed')
@@ -505,6 +646,7 @@ class ChatStore extends ChangeNotifier {
         ..deliveredAt = saved.deliveredAt ?? local.deliveredAt
         ..readAt = saved.readAt ?? local.readAt
         ..failed = false;
+      if (saved.media != null) local.media?.adopt(saved.media!);
       _outbox.remove(local);
     } else if (list.every((m) => m.id != saved.id)) {
       list.add(saved);
@@ -651,6 +793,7 @@ class ChatStore extends ChangeNotifier {
           ..deliveredAt = fresh.deliveredAt ?? mine.deliveredAt
           ..readAt = fresh.readAt ?? mine.readAt
           ..replyTo = fresh.replyTo ?? mine.replyTo;
+        if (fresh.media != null) mine.media?.adopt(fresh.media!);
         if (fresh.deleted && !mine.deleted) mine.markDeleted(fresh.deletedAt!);
       }
     }

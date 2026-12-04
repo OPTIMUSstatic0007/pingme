@@ -12,6 +12,7 @@ from app.database.base import Base
 if TYPE_CHECKING:
     from app.models.user import User
     from app.models.conversation import Conversation
+    from app.models.media import MediaFile
 
 
 class Message(Base):
@@ -19,6 +20,7 @@ class Message(Base):
     __table_args__ = (
         # A retried send with the same client-generated ID never makes a duplicate.
         UniqueConstraint("sender_id", "client_id", name="uq_messages_sender_client_id"),
+        UniqueConstraint("media_id", name="uq_messages_media_id"),
         Index("ix_messages_conversation_created", "conversation_id", "created_at"),
     )
 
@@ -61,6 +63,13 @@ class Message(Base):
         nullable=True,
     )
 
+    # A photo or PDF sent with this message (the content is then an optional
+    # caption). One file belongs to one message.
+    media_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("media_files.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
     # Set when the sender deleted it for everyone; content is then emptied.
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # True once the recipient's phone was told about the deletion.
@@ -87,6 +96,8 @@ class Message(Base):
         "User",
     )
 
+    media: Mapped["MediaFile | None"] = relationship("MediaFile", lazy="selectin")
+
     # Loaded with the message (one level deep) for the reply preview.
     reply_to: Mapped["Message | None"] = relationship(
         "Message",
@@ -94,6 +105,10 @@ class Message(Base):
         lazy="selectin",
         join_depth=1,  # self-referencing: without this it is never eager-loaded
     )
+
+    @property
+    def media_kind(self) -> str | None:
+        return self.media.kind if self.media is not None else None
 
 
 class MessageHide(Base):

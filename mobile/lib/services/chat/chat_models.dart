@@ -4,13 +4,14 @@ enum MessageStatus { pending, sent, delivered, read, failed }
 
 /// The quoted message shown above a reply.
 class ReplyPreview {
-  ReplyPreview({required this.id, required this.senderId, required this.content, this.deletedAt});
+  ReplyPreview({required this.id, required this.senderId, required this.content, this.deletedAt, this.mediaKind});
 
   factory ReplyPreview.fromJson(Map<String, dynamic> json) => ReplyPreview(
         id: json['id'] as String,
         senderId: json['sender_id'] as String,
         content: json['content'] as String,
         deletedAt: ChatMessage._date(json['deleted_at']),
+        mediaKind: json['media_kind'] as String?,
       );
 
   factory ReplyPreview.of(ChatMessage message) => ReplyPreview(
@@ -18,6 +19,7 @@ class ReplyPreview {
         senderId: message.senderId,
         content: message.content.length > 200 ? message.content.substring(0, 200) : message.content,
         deletedAt: message.deletedAt,
+        mediaKind: message.media?.kind,
       );
 
   final String id;
@@ -25,13 +27,95 @@ class ReplyPreview {
   String content;
   DateTime? deletedAt;
 
+  /// "image" or "pdf" when the quoted message has a file.
+  final String? mediaKind;
+
   bool get deleted => deletedAt != null;
+
+  /// What to show for the quoted message.
+  String get preview => content.isNotEmpty ? content : MediaInfo.label(mediaKind, null);
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'sender_id': senderId,
         'content': content,
         'deleted_at': deletedAt?.toUtc().toIso8601String(),
+        if (mediaKind != null) 'media_kind': mediaKind,
+      };
+}
+
+/// A photo or PDF sent with a message.
+///
+/// The server keeps the file for 48 hours; each phone keeps its own copy at
+/// [localPath] (the sender's from the start, the other phone's once it has
+/// downloaded it).
+class MediaInfo {
+  MediaInfo({
+    required this.kind,
+    required this.contentType,
+    required this.size,
+    required this.sha256,
+    this.id,
+    this.name,
+    this.expiresAt,
+    this.available = true,
+    this.localPath,
+  });
+
+  factory MediaInfo.fromJson(Map<String, dynamic> json) => MediaInfo(
+        id: json['id'] as String?,
+        kind: json['kind'] as String,
+        contentType: json['content_type'] as String,
+        size: (json['size'] as num).toInt(),
+        name: json['name'] as String?,
+        sha256: json['sha256'] as String,
+        expiresAt: ChatMessage._date(json['expires_at']),
+        available: json['available'] != false,
+        localPath: json['local_path'] as String?,
+      );
+
+  /// Server id; null until uploaded.
+  String? id;
+  final String kind; // "image" or "pdf"
+  final String contentType;
+  final int size;
+  final String? name;
+
+  /// Hex SHA-256 of the bytes; covered by the sender's signature.
+  final String sha256;
+  DateTime? expiresAt;
+
+  /// Still downloadable from the server.
+  bool available;
+
+  /// This phone's copy, if it has one.
+  String? localPath;
+
+  bool get isImage => kind == 'image';
+
+  /// "Photo", or the PDF's name.
+  static String label(String? kind, String? name) =>
+      kind == 'image' ? '📷 Photo' : '📄 ${name ?? 'PDF'}';
+
+  String get displayLabel => label(kind, name);
+
+  /// The server's newer details, keeping this phone's copy.
+  void adopt(MediaInfo server) {
+    id = server.id;
+    expiresAt = server.expiresAt;
+    available = server.available;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'kind': kind,
+        'content_type': contentType,
+        'size': size,
+        'name': name,
+        'sha256': sha256,
+        'expires_at': expiresAt?.toUtc().toIso8601String(),
+        'available': available,
+        if (localPath != null) 'local_path': localPath,
       };
 }
 
@@ -61,6 +145,7 @@ class ChatMessage {
     this.replyTo,
     this.deletedAt,
     this.signature,
+    this.media,
     this.failed = false,
     this.error,
   });
@@ -77,6 +162,7 @@ class ChatMessage {
         replyTo: _reply(json['reply_to']),
         deletedAt: _date(json['deleted_at']),
         signature: json['signature'] as String?,
+        media: _media(json['media']),
       );
 
   /// Server id; null while the message is still waiting to be sent.
@@ -98,6 +184,9 @@ class ChatMessage {
 
   /// Sender's signature (base64), made on their phone; null from older apps.
   String? signature;
+
+  /// A photo or PDF; [content] is then an optional caption.
+  MediaInfo? media;
   bool failed;
   String? error;
 
@@ -115,6 +204,7 @@ class ChatMessage {
         if (replyTo != null) 'reply_to': replyTo!.toJson(),
         if (deletedAt != null) 'deleted_at': deletedAt!.toUtc().toIso8601String(),
         if (signature != null) 'signature': signature,
+        if (media != null) 'media': media!.toJson(),
         if (failed) 'failed': true,
         if (error != null) 'error': error,
       };
@@ -133,6 +223,7 @@ class ChatMessage {
         replyTo: _reply(json['reply_to']),
         deletedAt: _date(json['deleted_at']),
         signature: json['signature'] as String?,
+        media: _media(json['media']),
         failed: json['failed'] == true,
         error: json['error'] as String?,
       );
@@ -145,7 +236,11 @@ class ChatMessage {
     content = '';
     replyTo = null;
     signature = null;
+    media = null;
   }
+
+  /// What the chat list shows for this message.
+  String get preview => content.isNotEmpty ? content : (media?.displayLabel ?? '');
 
   MessageStatus get status {
     if (failed) return MessageStatus.failed;
@@ -157,6 +252,9 @@ class ChatMessage {
 
   static DateTime? _date(Object? value) =>
       value is String ? DateTime.parse(value).toLocal() : null;
+
+  static MediaInfo? _media(Object? value) =>
+      value is Map ? MediaInfo.fromJson(value.cast<String, dynamic>()) : null;
 
   static ReplyPreview? _reply(Object? value) =>
       value is Map ? ReplyPreview.fromJson(value.cast<String, dynamic>()) : null;

@@ -97,6 +97,7 @@ async def _send(user: UUID, user_id: str, payload: dict) -> None:
         client_id,
         _uuid(payload["reply_to_id"]) if payload.get("reply_to_id") else None,
         payload.get("signature"),
+        _uuid(payload["media_id"]) if payload.get("media_id") else None,
     )
     await manager.send_json(
         user_id,

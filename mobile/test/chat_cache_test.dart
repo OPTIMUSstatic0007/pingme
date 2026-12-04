@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -29,6 +30,12 @@ ChatMessage message(String? id, String text, {String sender = 'bob-id', String? 
 
 /// The network is down: every call fails.
 class OfflineApi implements ChatApi {
+  @override
+  Future<MediaInfo> uploadMedia(String conversationId, Uint8List bytes, {String? name}) =>
+      throw UnimplementedError();
+  @override
+  Future<Uint8List> downloadMedia(String mediaId) => throw UnimplementedError();
+
   int calls = 0;
   @override
   Future<List<ConversationSummary>> conversations() async {

@@ -87,3 +87,6 @@ coverage/
 # Firebase app config (kept out of the public repo; copy from PingMe-secrets)
 mobile/android/app/google-services.json
 mobile/ios/Runner/GoogleService-Info.plist
+
+# Photos and PDFs uploaded to a dev server
+backend/media/

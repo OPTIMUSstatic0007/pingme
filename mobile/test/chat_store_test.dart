@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pingme/services/auth/auth_service.dart';
@@ -10,6 +12,12 @@ const bob = 'bob-id';
 const conv = 'conv-1';
 
 class FakeChatApi implements ChatApi {
+  @override
+  Future<MediaInfo> uploadMedia(String conversationId, Uint8List bytes, {String? name}) =>
+      throw UnimplementedError();
+  @override
+  Future<Uint8List> downloadMedia(String mediaId) => throw UnimplementedError();
+
   List<ConversationSummary> chats = [
     ConversationSummary(
       id: conv,

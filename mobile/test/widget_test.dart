@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pingme/screens/widgets/time_label.dart';
@@ -44,6 +45,12 @@ class OfflineRealtime extends RealtimeService {
 }
 
 class FakeChatApi implements ChatApi {
+  @override
+  Future<MediaInfo> uploadMedia(String conversationId, Uint8List bytes, {String? name}) =>
+      throw UnimplementedError();
+  @override
+  Future<Uint8List> downloadMedia(String mediaId) => throw UnimplementedError();
+
   @override
   Future<List<ConversationSummary>> conversations() async => [
         ConversationSummary(

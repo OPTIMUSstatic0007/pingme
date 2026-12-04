@@ -194,6 +194,7 @@ class Identity extends ChangeNotifier implements LocalIdentity {
         senderId: m.senderId,
         clientId: m.clientId,
         content: m.content,
+        mediaSha256: m.media?.sha256,
       );
 
   // --- contacts' keys ---------------------------------------------------------
