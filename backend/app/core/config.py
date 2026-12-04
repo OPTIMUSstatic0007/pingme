@@ -62,6 +62,13 @@ class Settings(BaseSettings):
     TURN_USERNAME: str = ""
     TURN_PASSWORD: str = ""
     TURN_CREDENTIAL_TTL_SECONDS: int = 12 * 60 * 60
+    # Primary TURN with a big free allowance (ExpressTURN free: 1,000 GB a
+    # month, port 3478). Listed first, so phones use it and the TURN above
+    # (Metered, 500 MB a month but on ports 80/443) is the backup for
+    # networks that block 3478.
+    TURN_PRIMARY_URLS: list[str] = []
+    TURN_PRIMARY_USERNAME: str = ""
+    TURN_PRIMARY_PASSWORD: str = ""
 
     # Push notifications (Firebase Cloud Messaging). Path to the Firebase
     # service-account JSON. Keep that file outside the repo. Empty = push off.

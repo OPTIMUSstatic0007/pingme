@@ -85,6 +85,20 @@ def test_ice_servers_static_turn_login(client, monkeypatch):
     assert (turn["username"], turn["credential"]) == ("free-user", "free-pass")
 
 
+def test_primary_turn_goes_first_and_the_capped_relay_is_backup(client, monkeypatch):
+    monkeypatch.setattr(settings, "TURN_PRIMARY_URLS", ["turn:big.example.com:3478?transport=udp"])
+    monkeypatch.setattr(settings, "TURN_PRIMARY_USERNAME", "big-user")
+    monkeypatch.setattr(settings, "TURN_PRIMARY_PASSWORD", "big-pass")
+    monkeypatch.setattr(settings, "TURN_URLS", ["turn:relay.example.com:80"])
+    monkeypatch.setattr(settings, "TURN_USERNAME", "free-user")
+    monkeypatch.setattr(settings, "TURN_PASSWORD", "free-pass")
+    user = new_user(client)
+
+    servers = client.get("/calls/ice-servers", headers=user["headers"]).json()["ice_servers"]
+    assert [s["username"] for s in servers] == [None, "big-user", "free-user"]
+    assert servers[1]["urls"] == ["turn:big.example.com:3478?transport=udp"]
+
+
 # --- call flows -------------------------------------------------------------
 
 
