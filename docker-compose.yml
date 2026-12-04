@@ -1,0 +1,42 @@
+# PingMe local stack: Postgres + backend.
+#
+#   cp backend/.env.example backend/.env   # then edit SECRET_KEY and passwords
+#   docker compose --env-file backend/.env up --build
+#
+# API: http://localhost:8000  (docs at /docs)
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pingme}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in backend/.env}
+      POSTGRES_DB: ${POSTGRES_DB:-pingme_db}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # Not published to the host, so it never clashes with a local Postgres on 5432.
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file: backend/.env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-pingme}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-pingme_db}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    # Push notifications: mount the Firebase key read-only and set
+    # FIREBASE_CREDENTIALS_FILE=/secrets/firebase-service-account.json in backend/.env
+    # volumes:
+    #   - ../PingMe-secrets/firebase-service-account.json:/secrets/firebase-service-account.json:ro
+
+volumes:
+  pgdata:

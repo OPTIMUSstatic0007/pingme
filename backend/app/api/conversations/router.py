@@ -5,10 +5,17 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_current_user
+from app.core.rate_limit import limit_by_user
 from app.database.session import get_db
 from app.models.user import User
 from app.repositories.conversation_repository import ConversationRepository
-from app.schemas.conversation import ConversationCreate, ConversationResponse
+from app.repositories.user_repository import UserRepository
+from app.schemas.conversation import (
+    ConversationCreate,
+    ConversationResponse,
+    ConversationSummary,
+)
+from app.schemas.message import MessageResponse
 from app.services.conversation_service import ConversationService
 
 router = APIRouter(
@@ -18,11 +25,15 @@ router = APIRouter(
 
 
 def get_conversation_service(db: AsyncSession = Depends(get_db)) -> ConversationService:
-    repo = ConversationRepository(db)
-    return ConversationService(repo)
+    return ConversationService(ConversationRepository(db), UserRepository(db))
 
 
-@router.post("/", response_model=ConversationResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/",
+    response_model=ConversationResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(limit_by_user("conversation_create", limit=30, window_seconds=60))],
+)
 async def create_conversation(
     request: ConversationCreate,
     current_user: User = Depends(get_current_user),
@@ -33,16 +44,35 @@ async def create_conversation(
             user1_id=current_user.id,
             user2_id=request.user_id,
         )
+    except LookupError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
-@router.get("/", response_model=List[ConversationResponse])
+@router.get("/", response_model=List[ConversationSummary])
 async def list_conversations(
     current_user: User = Depends(get_current_user),
-    service: ConversationService = Depends(get_conversation_service),
+    db: AsyncSession = Depends(get_db),
 ):
-    return await service.list_conversations(current_user.id)
+    """Chat list: newest activity first, with the other person, last message and unread count."""
+    rows = await ConversationRepository(db).summaries_for_user(current_user.id)
+    summaries = []
+    for row in rows:
+        last = row["last_message"]
+        last = None if last is None else MessageResponse.model_validate(last)
+        receipts = current_user.read_receipts and row["other_user"].read_receipts
+        if last is not None and not receipts and last.sender_id == current_user.id:
+            last = last.model_copy(update={"read_at": None, "is_read": False})
+        summaries.append(
+            ConversationSummary(
+                **ConversationResponse.model_validate(row["conversation"]).model_dump(),
+                other_user=row["other_user"],
+                last_message=last,
+                unread_count=row["unread_count"],
+            )
+        )
+    return summaries
 
 
 @router.get("/{conversation_id}", response_model=ConversationResponse)
@@ -53,7 +83,7 @@ async def get_conversation(
 ):
     try:
         return await service.get_conversation(conversation_id, current_user.id)
-    except ValueError as e:
-        if str(e) == "Conversation not found":
-            raise HTTPException(status_code=404, detail=str(e))
-        raise HTTPException(status_code=403, detail=str(e))
+    except LookupError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))

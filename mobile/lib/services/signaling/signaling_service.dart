@@ -18,19 +18,29 @@ class SignalingService {
   /// Callback for incoming signaling messages.
   Future<void> Function(Map<String, dynamic> message)? onMessage;
 
+  /// Called when the connection drops on its own (not via [disconnect]).
+  void Function()? onDisconnected;
+
   /// True only while the underlying dart:io socket is open.
   bool get isConnected => _socket?.readyState == WebSocket.open;
 
   /// Connect to the signaling server as [userId].
+  ///
+  /// With [accessToken] it uses the secure `/ws` route (the server takes the
+  /// user ID from the token). Without it, the dev-only `/ws/<userId>` route,
+  /// which the server only allows when ALLOW_INSECURE_DEV_WS=true.
   Future<void> connect({
     required String userId,
     required String serverUrl,
+    String? accessToken,
   }) async {
     if (isConnected) {
       throw StateError('[SignalingService] Already connected as $_userId.');
     }
 
-    final uri = Uri.parse('$serverUrl/ws/$userId');
+    final uri = accessToken != null
+        ? Uri.parse('$serverUrl/ws')
+        : Uri.parse('$serverUrl/ws/$userId');
     print('[SignalingService] Connecting to $uri...');
 
     try {
@@ -38,6 +48,9 @@ class SignalingService {
       // investigation. The trace below records the negotiated extension.
       final socket = await WebSocket.connect(
         uri.toString(),
+        headers: accessToken != null
+            ? <String, dynamic>{'Authorization': 'Bearer $accessToken'}
+            : null,
         compression: CompressionOptions.compressionOff,
       );
       socket.pingInterval = const Duration(seconds: 15);
@@ -104,8 +117,23 @@ class SignalingService {
         _channel = null;
         _socket = null;
         _userId = null;
+        onDisconnected?.call();
       },
     );
+  }
+
+  /// Send any JSON frame (used for `chat.*` frames, which have no `to`).
+  /// Returns false when not connected.
+  bool sendRaw(Map<String, dynamic> frame) {
+    final socket = _socket;
+    if (socket == null || socket.readyState != WebSocket.open) return false;
+    try {
+      _channel!.sink.add(jsonEncode(frame));
+      return true;
+    } catch (error) {
+      print('[SignalingService] sendRaw failed: $error');
+      return false;
+    }
   }
 
   /// Send one text JSON signaling message.

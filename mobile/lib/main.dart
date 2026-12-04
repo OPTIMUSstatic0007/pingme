@@ -1,9 +1,45 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
+import 'package:path_provider/path_provider.dart';
 
-import 'services/signaling/signaling_service.dart';
-import 'services/webrtc/webrtc_service.dart';
+import 'core/call_settings.dart';
+import 'core/server_discovery.dart';
+import 'screens/call_screen.dart';
+import 'screens/home_screen.dart';
+import 'screens/login_screen.dart';
+import 'services/auth/auth_service.dart';
+import 'services/call/call_controller.dart';
+import 'services/call/call_media.dart';
+import 'services/chat/chat_api.dart';
+import 'services/chat/chat_cache.dart';
+import 'services/blocks.dart';
+import 'services/chat/chat_store.dart';
+import 'services/push/push_service.dart';
+import 'services/realtime/realtime_service.dart';
+import 'ui/avatar_images.dart';
+import 'ui/people.dart';
+import 'ui/theme.dart';
+import 'ui/theme_controller.dart';
 
-void main() {
+final navigatorKey = GlobalKey<NavigatorState>();
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await ThemeController.instance.load();
+  await CallSettings.instance.load();
+  try {
+    // Needs android/app/google-services.json; without it the app runs with
+    // push turned off.
+    await Firebase.initializeApp();
+    FirebaseMessaging.onBackgroundMessage(firebaseBackgroundHandler);
+    await FlutterCallkitIncoming.onBackgroundMessage(callkitBackgroundHandler);
+    // Public server address published by go_live.py (Tailscale Funnel).
+    await ServerDiscovery.resolve();
+  } catch (e) {
+    debugPrint('[main] Firebase not configured, push off: $e');
+  }
   runApp(const PingMeApp());
 }
 
@@ -12,335 +48,198 @@ class PingMeApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'PingMe',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorSchemeSeed: const Color(0xFF6366F1),
-        useMaterial3: true,
-        brightness: Brightness.dark,
+    final themes = ThemeController.instance;
+    return ListenableBuilder(
+      listenable: themes,
+      builder: (context, _) => MaterialApp(
+        title: 'PingMe',
+        navigatorKey: navigatorKey,
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        themeMode: themes.mode,
+        home: const AuthGate(),
       ),
-      home: const SignalingTestScreen(),
     );
   }
 }
 
-// ---------------------------------------------------------------------------
-// Temporary test screen — Sprint 6.3
-// Tests SDP Offer/Answer negotiation over the existing WebSocket signaling
-// server. Remove once voice-call UI is implemented.
-// ---------------------------------------------------------------------------
+/// Shows the login screen until there is a signed-in account.
+class AuthGate extends StatefulWidget {
+  const AuthGate({super.key, this.auth});
 
-/// Default signaling server URL.
-/// Android emulator uses 10.0.2.2 to reach host localhost.
-const _kDefaultServerUrl = 'ws://10.0.2.2:8000';
-
-
-class SignalingTestScreen extends StatefulWidget {
-  const SignalingTestScreen({super.key});
+  /// Injected in tests; the app creates its own.
+  final AuthService? auth;
 
   @override
-  State<SignalingTestScreen> createState() => _SignalingTestScreenState();
+  State<AuthGate> createState() => _AuthGateState();
 }
 
-class _SignalingTestScreenState extends State<SignalingTestScreen> {
-  final WebRTCService _webrtc = WebRTCService();
-  final SignalingService _signaling = SignalingService();
+class _AuthGateState extends State<AuthGate> {
+  late final AuthService _auth = widget.auth ?? AuthService();
+  bool _restoring = true;
 
-  // UI state
-  bool _loading = false;
-  bool _initialized = false;
-  bool _connected = false;
-  String _status = 'Tap Initialize to start.';
-  final List<String> _log = [];
-
-  // User IDs for testing
-  final _userIdController = TextEditingController(text: 'user1');
-  final _targetIdController = TextEditingController(text: 'user2');
-
-  // ---------------------------------------------------------------------------
-  // Step 1 — Initialize mic + PeerConnection
-  // ---------------------------------------------------------------------------
-  Future<void> _initialize() async {
-    setState(() {
-      _loading = true;
-      _status = 'Initializing…';
+  @override
+  void initState() {
+    super.initState();
+    _auth.addListener(_onAuthChanged);
+    _auth.restoreSession().whenComplete(() {
+      if (mounted) setState(() => _restoring = false);
     });
-
-    try {
-      await _webrtc.initialize();
-      _addLog('✓ Microphone initialized');
-
-      await _webrtc.initializePeerConnection();
-      _addLog('✓ PeerConnection created');
-      _addLog('✓ Audio track attached');
-
-      setState(() {
-        _initialized = true;
-        _status = 'Ready. Connect to signaling server.';
-      });
-    } catch (e) {
-      _addLog('✗ Init failed: $e');
-      setState(() => _status = 'Initialization failed: $e');
-    } finally {
-      setState(() => _loading = false);
-    }
   }
 
-  // ---------------------------------------------------------------------------
-  // Step 2 — Connect to signaling server
-  // ---------------------------------------------------------------------------
-  Future<void> _connectSignaling() async {
-    setState(() {
-      _loading = true;
-      _status = 'Connecting to signaling server…';
-    });
-
-    try {
-      // Listen for incoming signaling messages.
-      _signaling.onMessage = _handleSignalingMessage;
-
-      await _signaling.connect(
-        userId: _userIdController.text,
-        serverUrl: _kDefaultServerUrl,
-      );
-
-      _addLog('✓ Connected as "${_userIdController.text}"');
-
-      setState(() {
-        _connected = true;
-        _status = 'Connected. Ready to call.';
-      });
-    } catch (e) {
-      _addLog('✗ Signaling connection failed: $e');
-      setState(() => _status = 'Connection failed: $e');
-    } finally {
-      setState(() => _loading = false);
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Step 3 — Caller: create offer and send
-  // ---------------------------------------------------------------------------
-  Future<void> _callUser() async {
-    setState(() {
-      _loading = true;
-      _status = 'Creating offer…';
-    });
-
-    try {
-      final offer = await _webrtc.createOffer();
-      _addLog('✓ Offer created');
-      _addLog('  signalingState: ${_webrtc.peerConnection?.signalingState}');
-
-      await _signaling.send(
-        recipientId: _targetIdController.text,
-        type: 'offer',
-        payload: offer,
-      );
-      _addLog('✓ Offer sent to "${_targetIdController.text}"');
-
-      setState(() => _status = 'Offer sent. Waiting for answer…');
-    } catch (e) {
-      _addLog('✗ Call failed: $e');
-      setState(() => _status = 'Call failed: $e');
-    } finally {
-      setState(() => _loading = false);
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Handle incoming signaling messages
-  // ---------------------------------------------------------------------------
-  Future<void> _handleSignalingMessage(Map<String, dynamic> message) async {
-    final type = message['type'] as String;
-    final from = message['from'] as String;
-    final payload = message['payload'] as Map<String, dynamic>;
-
-    if (type == 'offer') {
-      _addLog('← Offer received from "$from"');
-
-      try {
-        // 1. Set remote description (the offer).
-        await _webrtc.setRemoteDescription(payload);
-        _addLog('✓ Remote description set (offer)');
-
-        // 2. Create an answer.
-        final answer = await _webrtc.createAnswer();
-        _addLog('✓ Answer created');
-        _addLog('  signalingState: ${_webrtc.peerConnection?.signalingState}');
-
-        // 3. Send the answer back.
-        await _signaling.send(
-          recipientId: from,
-          type: 'answer',
-          payload: answer,
-        );
-        _addLog('✓ Answer sent to "$from"');
-
-        setState(() => _status = 'Answer sent. SDP negotiation complete.');
-      } catch (e) {
-        _addLog('✗ Failed to handle offer: $e');
-        setState(() => _status = 'Failed to handle offer: $e');
-      }
-    } else if (type == 'answer') {
-      _addLog('← Answer received from "$from"');
-
-      try {
-        await _webrtc.setRemoteDescription(payload);
-        _addLog('✓ Remote description set (answer)');
-        _addLog('  signalingState: ${_webrtc.peerConnection?.signalingState}');
-
-        setState(() => _status = 'SDP negotiation complete!');
-      } catch (e) {
-        _addLog('✗ Failed to handle answer: $e');
-        setState(() => _status = 'Failed to handle answer: $e');
-      }
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Helpers
-  // ---------------------------------------------------------------------------
-  void _addLog(String entry) {
-    setState(() => _log.add(entry));
+  void _onAuthChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
-    _signaling.disconnect();
-    _webrtc.dispose();
-    _userIdController.dispose();
-    _targetIdController.dispose();
+    _auth.removeListener(_onAuthChanged);
     super.dispose();
   }
 
-  // ---------------------------------------------------------------------------
-  // Build
-  // ---------------------------------------------------------------------------
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Sprint 6.3 — SDP Test')),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // --- User ID fields ---
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _userIdController,
-                    decoration: const InputDecoration(
-                      labelText: 'My User ID',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    enabled: !_connected,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: _targetIdController,
-                    decoration: const InputDecoration(
-                      labelText: 'Target User ID',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-
-            // --- Status ---
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                _status,
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // --- Action buttons ---
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                // Initialize
-                FilledButton.icon(
-                  onPressed: _loading || _initialized ? null : _initialize,
-                  icon: Icon(_initialized ? Icons.check : Icons.mic),
-                  label: const Text('Initialize'),
-                ),
-                // Connect
-                FilledButton.icon(
-                  onPressed: _loading || !_initialized || _connected
-                      ? null
-                      : _connectSignaling,
-                  icon: Icon(_connected ? Icons.check : Icons.wifi),
-                  label: const Text('Connect'),
-                ),
-                // Call
-                FilledButton.icon(
-                  onPressed: _loading || !_connected ? null : _callUser,
-                  icon: const Icon(Icons.call),
-                  label: const Text('Call User'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-
-            // --- Log output ---
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.black87,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: _log.isEmpty
-                    ? Text(
-                        'Logs will appear here…',
-                        style: TextStyle(
-                          color: Colors.grey.shade600,
-                          fontFamily: 'monospace',
-                          fontSize: 12,
-                        ),
-                      )
-                    : ListView.builder(
-                        itemCount: _log.length,
-                        itemBuilder: (context, index) => Padding(
-                          padding: const EdgeInsets.only(bottom: 2),
-                          child: Text(
-                            _log[index],
-                            style: TextStyle(
-                              color: _log[index].startsWith('✗')
-                                  ? Colors.redAccent
-                                  : _log[index].startsWith('✓')
-                                      ? Colors.greenAccent
-                                      : _log[index].startsWith('←')
-                                          ? Colors.amberAccent
-                                          : Colors.white70,
-                              fontFamily: 'monospace',
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                      ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+    if (_restoring) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator(strokeWidth: 2.5)));
+    }
+    if (!_auth.isSignedIn) return LoginScreen(auth: _auth);
+    // Keyed by user so a different account gets fresh chat state.
+    return SignedInShell(key: ValueKey(_auth.user!.id), auth: _auth);
   }
+}
+
+/// Lives while a user is signed in: owns the shared connection, chat state
+/// and the call controller.
+class SignedInShell extends StatefulWidget {
+  const SignedInShell({
+    super.key,
+    required this.auth,
+    this.chatApi,
+    this.realtime,
+    this.createMedia,
+    this.chatCache,
+  });
+
+  final AuthService auth;
+
+  /// Injected in tests; the app stores chats in a file on the phone.
+  final ChatCache? chatCache;
+
+  /// Injected in tests.
+  final ChatApi? chatApi;
+  final RealtimeService? realtime;
+  final CallMedia Function()? createMedia;
+
+  @override
+  State<SignedInShell> createState() => _SignedInShellState();
+}
+
+class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserver {
+  late final RealtimeService _realtime = widget.realtime ?? RealtimeService(auth: widget.auth);
+  late final ChatStore _store = ChatStore(
+    api: widget.chatApi ?? RestChatApi(widget.auth),
+    myId: widget.auth.user!.id,
+    sendFrame: _realtime.sendFrame,
+  );
+  late final CallController _calls = CallController(
+    send: (to, type, payload) =>
+        _realtime.signaling.send(recipientId: to, type: type, payload: payload),
+    createMedia: widget.createMedia ?? WebRtcCallMedia.new,
+    iceConfiguration: () async =>
+        iceConfigurationFrom(await widget.auth.authorizedGet('/calls/ice-servers') as Map<String, dynamic>),
+    onCallUiShouldClose: PushService.endCallUi,
+  );
+  PushService? _push;
+  bool _callScreenOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    AvatarImages.instance.fetch = widget.auth.authorizedBytes;
+    BlockList.instance.attach(widget.auth);
+    if (widget.realtime == null) BlockList.instance.load();
+    _realtime.chatHandler = _store.handleEvent;
+    _realtime.callHandler = _calls.handleMessage;
+    _realtime.onConnected = _store.flushOutbox;
+    _calls.addListener(_showCallScreenWhenNeeded);
+    WidgetsBinding.instance.addObserver(this);
+    _startChats();
+    _realtime.start();
+    // A restarted tunnel publishes a new address: follow it straight away.
+    if (widget.realtime == null) ServerDiscovery.listen(_realtime.reconnectNow);
+    if (widget.realtime == null && PushService.available) {
+      _push = PushService(widget.auth)..onCallAccepted = _acceptFromLockScreen;
+      _push!.start().catchError((Object e) => debugPrint('[Shell] push start failed: $e'));
+    }
+  }
+
+  /// Saved chats first (instant, works offline), then the server's.
+  Future<void> _startChats() async {
+    try {
+      final cache = widget.chatCache ??
+          FileChatCache(await getApplicationDocumentsDirectory(), widget.auth.user!.id);
+      _store.attachCache(cache);
+      await _store.restore();
+    } catch (e) {
+      debugPrint('[Shell] chat cache unavailable: $e');
+    }
+    if (mounted) await _store.loadConversations();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Android may kill a backgrounded app without warning: save first.
+    if (state == AppLifecycleState.paused) _store.saveNow();
+  }
+
+  /// Open the call screen for any new call, wherever the user is in the app.
+  void _showCallScreenWhenNeeded() {
+    final ringing = _calls.phase == CallPhase.outgoing || _calls.phase == CallPhase.incoming;
+    if (!ringing || _callScreenOpen) return;
+    final navigator = navigatorKey.currentState;
+    if (navigator == null) {
+      debugPrint('[Call] no navigator yet; call screen not opened');
+      return;
+    }
+    _callScreenOpen = true;
+    navigator
+        .push(MaterialPageRoute(builder: (_) => CallScreen(controller: _calls)))
+        .whenComplete(() => _callScreenOpen = false);
+  }
+
+  /// Accept was tapped on the phone's incoming-call screen.
+  void _acceptFromLockScreen(String callId) {
+    _calls.expectAcceptedCall(callId);
+    _realtime.ensureConnected();
+  }
+
+  Future<void> _signOut() async {
+    await _store.clearCache(); // no messages left on the phone after sign-out
+    await AvatarImages.instance.clear();
+    People.instance.clear();
+    BlockList.instance.attach(null);
+    await _realtime.stop();
+    await widget.auth.signOut(deviceToken: _push?.token);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _calls.removeListener(_showCallScreenWhenNeeded);
+    _calls.dispose();
+    _push?.dispose();
+    _realtime.dispose();
+    _store.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => HomeScreen(
+        auth: widget.auth,
+        realtime: _realtime,
+        store: _store,
+        calls: _calls,
+        onSignOut: _signOut,
+      );
 }

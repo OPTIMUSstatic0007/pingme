@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- PingMe brand ("Ping P" logo). -->
+    <color name="brand_green_dark">#0C5045</color>
+    <color name="brand_lime">#C9F560</color>
+    <color name="splash_background">#F2F7F3</color>
+</resources>
