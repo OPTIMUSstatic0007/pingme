@@ -222,16 +222,76 @@ Later options if we outgrow the PC: Azure for Students ($100/year credit with a 
 
 - [ ] **Ping button**: one tap makes the other phone buzz with a special pattern ("call me when free")
 - [ ] **Wi-Fi-only mode**: data usage per call, low-data calls, clear offline status
-- [ ] **Local mode**: if the internet is down but both phones share the same Wi-Fi, find each other via mDNS and call/chat directly
+- [ ] **Local mode**: moved to Phase 10 (offline mode)
 - [ ] **Walkie-talkie mode**: push-to-talk clips that auto-play
 - [ ] **Scheduled calls / reminders**: "call me at 9 pm" on both phones
 - [ ] **Simple mode** for kids or elders: big "Call <name>" buttons, auto-answer for trusted contacts
+
+## Phase 10: Offline mode (no internet)
+
+The app gets three ways to deliver a message and picks the best one available: **server** (internet), **same Wi-Fi / hotspot** (no internet), **nearby** (no network at all). Messages keep the same `client_id`, so anything sent locally is uploaded and de-duplicated when the server is reachable again. Each chat shows a small chip: "via internet", "via Wi-Fi" or "nearby".
+
+**A. Identity keys (shared with Phase 6)**
+- [ ] Each device creates a key pair (Ed25519 for signing, X25519 for encryption), private key in Android Keystore
+- [ ] Public keys exchanged and pinned while online; safety number screen to verify a contact
+- [ ] Every message signed, so a phone can trust a sender without the server
+
+**B. Same Wi-Fi / hotspot mode** (one phone's hotspot is enough, no router needed)
+- [ ] Discover PingMe phones on the local network with mDNS / NSD (`bonsoir` or `nsd`)
+- [ ] Small local WebSocket server inside the app; same chat frames as the server
+- [ ] Local messages, delivered / read ticks, typing
+- [ ] Local calls: WebRTC already works on a LAN, only signalling moves to the local socket
+
+**C. Nearby mode, messages** (Bluetooth / BLE / Wi-Fi Direct, about 10–100 m)
+- [ ] Google Nearby Connections (`nearby_connections` plugin, Android only, uses Play Services)
+- [ ] Only pinned contacts can connect; payloads signed and encrypted
+- [ ] Messages, ticks, typing; queue while out of range
+
+**D. Nearby mode, calls**
+- [ ] Upgrade the link to Wi-Fi Direct and run WebRTC over it
+
+**E. Sync back to the server**
+- [ ] Upload messages sent locally once the server is reachable; `client_id` prevents duplicates
+- [ ] Merge order from two phones that were apart; per-conversation hash chain so missing or changed messages are noticed
+
+**F. Mesh relay (optional, V2)**
+- [ ] Messages hop through other PingMe phones to reach someone out of range
+
+Notes:
+- Testing C and D needs two real phones (Moto G34 + Poco F1); the emulator has no Bluetooth or Nearby
+- **No blockchain.** It needs many nodes online (the opposite of offline), costs fees or tokens, is slow, public and permanent (breaks "delete for everyone"). We borrow the useful parts without the chain: signed messages (A), hash chains and merge logic (E)
+
+## Phase 11: Photos and PDFs (48-hour media)
+
+No S3 or Lambda needed: files live on our own server's disk and expire after 48 hours. No video.
+
+**Backend**
+- [ ] `media` table (owner, conversation, mime, size, sha256, created_at, expires_at) + migration
+- [ ] `POST /media` streamed upload to disk with random file names; real file type checked from the bytes; limits (photo after compression, PDF up to 10–15 MB); daily quota per user (e.g. 200 MB)
+- [ ] `GET /media/{id}` only for members of that conversation; streamed, supports Range
+- [ ] Hourly cleanup task deletes expired files and rows; media kept out of DB backups
+- [ ] Tests
+
+**App**
+- [ ] Pick photo (`image_picker`) or PDF (`file_picker`)
+- [ ] Photos resized on the phone (about 1600 px, 200–400 KB) with GPS / EXIF removed; never resized on the server
+- [ ] Upload with progress and retry; queued in the outbox when offline
+- [ ] Message carries the media id and a tiny preview; photo and file bubbles
+- [ ] Photos auto-download on Wi-Fi, PDFs on tap; saved on the receiver's phone so they stay after the server copy expires
+- [ ] Full-screen photo viewer; PDFs open in the system viewer; save to gallery
+- [ ] "Media expired" state if it was never downloaded
+
+Notes:
+- Size estimate: ~100 photos + 20 PDFs a day is about 70 MB/day, so under ~150 MB on disk with 48-hour expiry. The phone or PC server is plenty
+- The real limits are home upload speed and the Tailscale Funnel relay; fine for photos and PDFs, video would strain it
+- After Phase 10 A / Phase 6: files encrypted on the phone before upload, key inside the message, so the server only stores ciphertext
+- Later: send photos and PDFs over the offline routes too
 
 ---
 
 ## V2 (needs funding or more storage)
 
-- Photo, file and voice-note sharing. Options when ready: self-hosted MinIO on our own server disk (free but limited space), or Cloudflare R2 / S3
+- Voice notes and video sharing. Photos and PDFs are planned in Phase 11 on our own server; video would need more storage and bandwidth (Cloudflare R2 / S3)
 - iOS app (Apple Developer account, PushKit, CallKit)
 - Desktop and web clients (Flutter already supports them)
 - Group chats and group calls (needs an SFU like LiveKit)
@@ -251,3 +311,4 @@ Later options if we outgrow the PC: Azure for Students ($100/year credit with a 
 7. Phase 8: run on our PC behind Cloudflare Tunnel (can start in parallel after Phase 2)
 8. Phase 6 and 7: E2EE and backups before inviting real users
 9. Phase 9: creative features
+10. Phase 10 A (identity keys), then Phase 11 (photos and PDFs), then Phase 10 B–E (same Wi-Fi, nearby, sync)
