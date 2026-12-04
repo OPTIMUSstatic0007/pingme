@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:pingme/services/auth/auth_service.dart';
+import 'no_group_api.dart';
 import 'package:pingme/services/chat/chat_api.dart';
 import 'package:pingme/services/chat/chat_models.dart';
 import 'package:pingme/services/chat/chat_store.dart';
@@ -436,7 +437,7 @@ void main() {
 }
 
 /// One chat between the store's user and [other].
-class OneChatApi implements ChatApi {
+class OneChatApi with NoGroupApi implements ChatApi {
   @override
   Future<MediaInfo> uploadMedia(String conversationId, Uint8List bytes, {String? name}) =>
       throw UnimplementedError();

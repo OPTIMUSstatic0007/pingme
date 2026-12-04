@@ -4,7 +4,7 @@ The creator is an admin. Admins add and remove people, make others admin and
 rename the group. Anyone can leave. If the last admin leaves, the member who
 joined earliest becomes admin; when the last member leaves, the group is gone.
 
-Every change sends "group.updated" {conversation_id} on /ws to everyone
+Every change sends "chat.group_updated" {conversation_id} on /ws to everyone
 affected, so phones refresh the chat list.
 """
 
@@ -72,7 +72,7 @@ def _need_admin(row: ConversationMember) -> None:
 async def _notify(conversation_id: UUID, user_ids) -> None:
     event = {
         "from": "server",
-        "type": "group.updated",
+        "type": "chat.group_updated",
         "payload": {"conversation_id": str(conversation_id)},
     }
     for user_id in set(user_ids):

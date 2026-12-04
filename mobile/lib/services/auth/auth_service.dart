@@ -261,7 +261,12 @@ class AuthService extends ChangeNotifier {
   Future<dynamic> authorizedDelete(String path) => _authorized((t) => _api.delete(path, token: t));
 
   /// PUT with the signed-in user's token (refreshes once on 401).
-  Future<dynamic> authorizedPut(String path) => _authorized((t) => _api.put(path, token: t));
+  Future<dynamic> authorizedPut(String path, {Object? body}) =>
+      _authorized((t) => _api.put(path, token: t, body: body));
+
+  /// PATCH with the signed-in user's token (refreshes once on 401).
+  Future<dynamic> authorizedPatch(String path, {Object? body}) =>
+      _authorized((t) => _api.patch(path, token: t, body: body));
 
   /// Upload a new profile photo (JPEG/PNG bytes).
   Future<void> setAvatar(Uint8List photo) async {

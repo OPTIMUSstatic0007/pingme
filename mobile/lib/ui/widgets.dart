@@ -7,6 +7,31 @@ import 'theme.dart';
 
 /// Round avatar: the profile photo when there is one, else the person's
 /// initials on a colour picked from their name.
+/// Round group picture: a people icon on the brand gradient.
+class GroupAvatar extends StatelessWidget {
+  const GroupAvatar({super.key, this.size = 48});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: const BoxDecoration(shape: BoxShape.circle, gradient: Brand.gradient),
+        child: Icon(Icons.groups_rounded, color: Colors.white, size: size * 0.55),
+      );
+}
+
+/// A steady colour per person, for names above group messages.
+Color personColor(String userId, Brightness brightness) {
+  const light = [Color(0xFF0E7C5A), Color(0xFF1565C0), Color(0xFFAD1457), Color(0xFF6A1B9A),
+    Color(0xFFE65100), Color(0xFF00838F), Color(0xFF5D4037), Color(0xFF2E7D32)];
+  const dark = [Color(0xFF5FD3A6), Color(0xFF82B1FF), Color(0xFFFF80AB), Color(0xFFCE93D8),
+    Color(0xFFFFB74D), Color(0xFF80DEEA), Color(0xFFBCAAA4), Color(0xFFA5D6A7)];
+  final palette = brightness == Brightness.dark ? dark : light;
+  return palette[userId.codeUnits.fold(0, (a, b) => a + b) % palette.length];
+}
+
 class Avatar extends StatefulWidget {
   const Avatar({super.key, required this.name, this.size = 48, this.online = false, this.imageUrl});
 

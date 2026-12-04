@@ -263,45 +263,115 @@ class ChatMessage {
 class ConversationSummary {
   ConversationSummary({
     required this.id,
-    required this.otherUser,
+    this.otherUser,
     required this.updatedAt,
     this.lastMessage,
     this.unreadCount = 0,
+    this.kind = 'direct',
+    this.groupTitle,
+    this.memberCount,
+    this.myRole,
   });
 
   factory ConversationSummary.fromJson(Map<String, dynamic> json) => ConversationSummary(
         id: json['id'] as String,
-        otherUser: PingMeUser.fromJson(json['other_user'] as Map<String, dynamic>),
+        otherUser: _user(json['other_user']),
         updatedAt: DateTime.parse(json['updated_at'] as String).toLocal(),
         lastMessage: json['last_message'] == null
             ? null
             : ChatMessage.fromJson(json['last_message'] as Map<String, dynamic>),
         unreadCount: (json['unread_count'] as int?) ?? 0,
+        kind: (json['kind'] as String?) ?? 'direct',
+        groupTitle: json['title'] as String?,
+        memberCount: json['member_count'] as int?,
+        myRole: json['my_role'] as String?,
       );
-
-  final String id;
-  final PingMeUser otherUser;
-  DateTime updatedAt;
-  ChatMessage? lastMessage;
-  int unreadCount;
-
-  String get title => otherUser.displayName ?? otherUser.username;
-
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'other_user': otherUser.toJson(),
-        'updated_at': updatedAt.toUtc().toIso8601String(),
-        'last_message': lastMessage?.toJson(),
-        'unread_count': unreadCount,
-      };
 
   factory ConversationSummary.fromCache(Map<String, dynamic> json) => ConversationSummary(
         id: json['id'] as String,
-        otherUser: PingMeUser.fromJson(json['other_user'] as Map<String, dynamic>),
+        otherUser: _user(json['other_user']),
         updatedAt: DateTime.parse(json['updated_at'] as String).toLocal(),
         lastMessage: json['last_message'] == null
             ? null
             : ChatMessage.fromCache(json['last_message'] as Map<String, dynamic>),
         unreadCount: (json['unread_count'] as int?) ?? 0,
+        kind: (json['kind'] as String?) ?? 'direct',
+        groupTitle: json['title'] as String?,
+        memberCount: json['member_count'] as int?,
+        myRole: json['my_role'] as String?,
       );
+
+  static PingMeUser? _user(Object? value) =>
+      value is Map ? PingMeUser.fromJson(value.cast<String, dynamic>()) : null;
+
+  final String id;
+
+  /// The other person in a 1-to-1 chat; null for groups.
+  final PingMeUser? otherUser;
+  DateTime updatedAt;
+  ChatMessage? lastMessage;
+  int unreadCount;
+
+  /// "direct" or "group".
+  final String kind;
+  final String? groupTitle;
+  final int? memberCount;
+
+  /// Groups: "admin" or "member".
+  final String? myRole;
+
+  bool get isGroup => kind == 'group';
+  bool get iAmAdmin => myRole == 'admin';
+
+  String get title => isGroup
+      ? (groupTitle ?? 'Group')
+      : (otherUser?.displayName ?? otherUser?.username ?? 'Chat');
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'other_user': otherUser?.toJson(),
+        'updated_at': updatedAt.toUtc().toIso8601String(),
+        'last_message': lastMessage?.toJson(),
+        'unread_count': unreadCount,
+        'kind': kind,
+        'title': groupTitle,
+        'member_count': memberCount,
+        'my_role': myRole,
+      };
+}
+
+/// The most people a group can have, you included (the server enforces it).
+const maxGroupMembers = 10;
+
+class GroupMember {
+  GroupMember({required this.user, required this.role});
+
+  factory GroupMember.fromJson(Map<String, dynamic> json) => GroupMember(
+        user: PingMeUser.fromJson((json['user'] as Map).cast<String, dynamic>()),
+        role: json['role'] as String,
+      );
+
+  final PingMeUser user;
+  final String role;
+
+  bool get isAdmin => role == 'admin';
+}
+
+class GroupDetail {
+  GroupDetail({required this.id, required this.title, required this.members});
+
+  factory GroupDetail.fromJson(Map<String, dynamic> json) => GroupDetail(
+        id: json['id'] as String,
+        title: json['title'] as String,
+        members: [
+          for (final m in json['members'] as List) GroupMember.fromJson((m as Map).cast<String, dynamic>()),
+        ],
+      );
+
+  final String id;
+  final String title;
+  final List<GroupMember> members;
+
+  GroupMember? member(String userId) => members.where((m) => m.user.id == userId).firstOrNull;
+  bool isAdmin(String userId) => member(userId)?.isAdmin ?? false;
 }

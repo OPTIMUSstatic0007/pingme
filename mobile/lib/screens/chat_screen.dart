@@ -16,6 +16,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'widgets/connection_banner.dart';
 import 'widgets/time_label.dart';
+import 'group_screens.dart';
 import 'profile_screen.dart';
 import '../services/blocks.dart';
 import '../services/api/api_client.dart';
@@ -60,6 +61,7 @@ class _ChatScreenState extends State<ChatScreen> {
   String? _highlighted;
   Timer? _highlightTimer;
   String? _watchedUser;
+  bool _groupLoaded = false;
 
   ChatStore get _store => widget.store;
 
@@ -73,11 +75,16 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Online / last seen updates while this chat is open.
   void _watchOtherPerson() {
-    if (_watchedUser != null) return;
+    if (_watchedUser != null || _groupLoaded) return;
     final chat = _store.conversation(widget.conversationId);
     if (chat == null) return;
-    _watchedUser = chat.otherUser.id;
-    _store.watchPresence(_watchedUser!);
+    if (chat.isGroup) {
+      _groupLoaded = true; // members and admins, for names on messages
+      _store.loadGroup(widget.conversationId);
+      return;
+    }
+    _watchedUser = chat.otherUser?.id;
+    if (_watchedUser != null) _store.watchPresence(_watchedUser!);
   }
 
   void _onScroll() {
@@ -362,11 +369,14 @@ class _ChatScreenState extends State<ChatScreen> {
       listenable: Listenable.merge([_store, BlockList.instance]),
       builder: (context, _) {
         final chat = _store.conversation(widget.conversationId);
-        if (_watchedUser == null && chat != null) {
+        if (_watchedUser == null && !_groupLoaded && chat != null) {
           WidgetsBinding.instance.addPostFrameCallback((_) => _watchOtherPerson());
         }
-        final presence = chat == null ? null : _store.presenceOf(chat.otherUser.id);
-        final blocked = chat != null && BlockList.instance.isBlocked(chat.otherUser.id);
+        final other = chat?.otherUser;
+        final isGroup = chat?.isGroup ?? false;
+        final group = isGroup ? _store.groupOf(widget.conversationId) : null;
+        final presence = other == null ? null : _store.presenceOf(other.id);
+        final blocked = other != null && BlockList.instance.isBlocked(other.id);
         final messages = _store.messagesFor(widget.conversationId);
         final typing = _store.isTyping(widget.conversationId);
         final theme = Theme.of(context);
@@ -381,18 +391,27 @@ class _ChatScreenState extends State<ChatScreen> {
               borderRadius: BorderRadius.circular(Radii.sm),
               onTap: chat == null
                   ? null
-                  : () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => ProfileScreen(
-                            user: chat.otherUser,
-                            calls: widget.calls,
-                            onMessage: () => Navigator.of(context).pop(),
+                  : isGroup
+                      ? () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => GroupInfoScreen(store: _store, conversationId: chat.id),
+                            ),
+                          )
+                      : () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => ProfileScreen(
+                                user: other!,
+                                calls: widget.calls,
+                                onMessage: () => Navigator.of(context).pop(),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
               child: Row(
                 children: [
-                  Avatar(name: title, size: 40, imageUrl: chat?.otherUser.avatarUrl),
+                  if (isGroup)
+                    const GroupAvatar(size: 40)
+                  else
+                    Avatar(name: title, size: 40, imageUrl: other?.avatarUrl),
                   const SizedBox(width: Space.md),
                   Expanded(
                     child: Column(
@@ -407,7 +426,15 @@ class _ChatScreenState extends State<ChatScreen> {
                                   key: const ValueKey('typing'),
                                   style: theme.textTheme.bodySmall?.copyWith(color: scheme.primary),
                                 )
-                              : presence?.online == true && !blocked
+                              : isGroup
+                                  ? Text(
+                                      _groupSubtitle(chat!, group),
+                                      key: const ValueKey('members'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                                    )
+                                  : presence?.online == true && !blocked
                                   ? Text(
                                       'online',
                                       key: const ValueKey('online'),
@@ -418,7 +445,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                           ? ''
                                           : presence?.lastSeenAt != null && !blocked
                                               ? lastSeenLabel(presence!.lastSeenAt!)
-                                              : '@${chat.otherUser.username}',
+                                              : '@${other?.username ?? ''}',
                                       key: ValueKey('status-${presence?.lastSeenAt}'),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
@@ -432,38 +459,48 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
             actions: [
-              if (chat != null)
+              if (other != null)
                 IconButton(
-                  tooltip: 'Video call ${chat.title}',
+                  tooltip: 'Video call ${chat!.title}',
                   icon: const Icon(Icons.videocam_outlined),
                   onPressed: () {
                     HapticFeedback.selectionClick();
-                    widget.calls.start(CallPeer(id: chat.otherUser.id, name: chat.title), video: true);
+                    widget.calls.start(CallPeer(id: other.id, name: chat.title), video: true);
                   },
                 ),
-              if (chat != null)
+              if (other != null)
                 IconButton(
-                  tooltip: 'Call ${chat.title}',
+                  tooltip: 'Call ${chat!.title}',
                   icon: const Icon(Icons.call_outlined),
                   onPressed: () {
                     HapticFeedback.selectionClick();
-                    widget.calls.start(CallPeer(id: chat.otherUser.id, name: chat.title));
+                    widget.calls.start(CallPeer(id: other.id, name: chat.title));
                   },
+                ),
+              if (isGroup)
+                IconButton(
+                  tooltip: 'Group info',
+                  icon: const Icon(Icons.info_outline_rounded),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => GroupInfoScreen(store: _store, conversationId: widget.conversationId),
+                    ),
+                  ),
                 ),
               const SizedBox(width: Space.xs),
             ],
           ),
           body: Column(
             children: [
-              ConnectionBanner(realtime: widget.realtime, pending: _store.pendingCount, peerId: chat?.otherUser.id),
-              if (chat != null) _KeyChangedBanner(user: chat.otherUser),
+              ConnectionBanner(realtime: widget.realtime, pending: _store.pendingCount, peerId: other?.id),
+              if (other != null) _KeyChangedBanner(user: other),
               Expanded(
                 child: messages.isEmpty
                     ? Center(
                         child: SingleChildScrollView(
                           child: EmptyState(
                             icon: Icons.waving_hand_outlined,
-                            title: 'Say hi to $title',
+                            title: isGroup ? 'Say hi to the group' : 'Say hi to $title',
                             message: 'Messages and calls go over Wi-Fi or mobile data. No SIM needed.',
                             action: FilledButton.tonalIcon(
                               onPressed: () => _send('👋'),
@@ -491,6 +528,9 @@ class _ChatScreenState extends State<ChatScreen> {
                                 message: message,
                                 mine: message.senderId == _store.myId,
                                 otherName: title,
+                                senderName: isGroup && message.senderId != _store.myId
+                                    ? _store.senderName(widget.conversationId, message.senderId)
+                                    : null,
                                 myId: _store.myId,
                                 store: _store,
                                 highlighted: message.id != null && message.id == _highlighted,
@@ -530,7 +570,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
               ),
               if (blocked)
-                _BlockedBar(name: title, onUnblock: () => BlockList.instance.unblock(chat.otherUser.id))
+                _BlockedBar(name: title, onUnblock: () => BlockList.instance.unblock(other.id))
               else
                 Column(
                   mainAxisSize: MainAxisSize.min,
@@ -563,6 +603,16 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Messages with a header for each day, and grouping of consecutive
   /// messages from the same person.
+  /// "You, Alice, Bob" (or the member count until the list loads).
+  String _groupSubtitle(ConversationSummary chat, GroupDetail? group) {
+    if (group == null) return '${chat.memberCount ?? ''} members'.trim();
+    final names = [
+      for (final m in group.members)
+        if (m.user.id != _store.myId) m.user.displayName ?? m.user.username,
+    ];
+    return ['You', ...names].join(', ');
+  }
+
   static List<_Row> _rows(List<ChatMessage> messages) {
     final rows = <_Row>[];
     DateTime? lastDay;
@@ -646,6 +696,7 @@ class _Bubble extends StatelessWidget {
     required this.message,
     required this.mine,
     required this.otherName,
+    this.senderName,
     required this.myId,
     required this.store,
     required this.highlighted,
@@ -659,6 +710,9 @@ class _Bubble extends StatelessWidget {
   final ChatMessage message;
   final bool mine;
   final String otherName;
+
+  /// Groups: who sent it (not shown on your own messages).
+  final String? senderName;
   final String myId;
   final ChatStore store;
   final bool highlighted;
@@ -667,6 +721,11 @@ class _Bubble extends StatelessWidget {
   final VoidCallback onRetry;
   final VoidCallback onLongPress;
   final VoidCallback? onQuoteTap;
+
+  /// With a name on top, size the bubble to its content (the name row
+  /// would otherwise stretch it to full width).
+  Widget _fitIfNamed(Widget column) =>
+      senderName != null && firstInGroup ? IntrinsicWidth(child: column) : column;
 
   @override
   Widget build(BuildContext context) {
@@ -710,13 +769,33 @@ class _Bubble extends StatelessWidget {
               border: deleted ? Border.all(color: scheme.outlineVariant) : null,
               borderRadius: radius,
             ),
-            child: Column(
+            child: _fitIfNamed(Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                if (senderName != null && firstInGroup)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 2),
+                      child: Text(
+                        senderName!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: personColor(message.senderId, Theme.of(context).brightness),
+                            ),
+                      ),
+                    ),
+                  ),
                 if (quote != null && !deleted)
                   _Quote(
                     quote: quote,
-                    name: quote.senderId == myId ? 'You' : otherName,
+                    name: quote.senderId == myId
+                        ? 'You'
+                        : senderName != null
+                            ? store.senderName(message.conversationId, quote.senderId)
+                            : otherName,
                     onMine: mine,
                     onTap: onQuoteTap,
                   ),
@@ -794,7 +873,7 @@ class _Bubble extends StatelessWidget {
                     ),
                   ),
               ],
-            ),
+            )),
           ),
         ),
       ),

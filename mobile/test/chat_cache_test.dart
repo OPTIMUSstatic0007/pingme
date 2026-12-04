@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pingme/services/auth/auth_service.dart';
+import 'no_group_api.dart';
 import 'package:pingme/services/chat/chat_api.dart';
 import 'package:pingme/services/chat/chat_cache.dart';
 import 'package:pingme/services/chat/chat_models.dart';
@@ -29,7 +30,7 @@ ChatMessage message(String? id, String text, {String sender = 'bob-id', String? 
     );
 
 /// The network is down: every call fails.
-class OfflineApi implements ChatApi {
+class OfflineApi with NoGroupApi implements ChatApi {
   @override
   Future<MediaInfo> uploadMedia(String conversationId, Uint8List bytes, {String? name}) =>
       throw UnimplementedError();
