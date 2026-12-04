@@ -13,6 +13,7 @@ import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'services/identity/identity.dart';
 import 'services/local/local_call_relay.dart';
+import 'services/local/nearby_mode.dart';
 import 'services/local/local_mode.dart';
 import 'services/auth/auth_service.dart';
 import 'services/call/call_controller.dart';
@@ -168,6 +169,10 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     onCallUiShouldClose: PushService.endCallUi,
   );
   late final LocalMode? _local = widget.realtime == null ? LocalMode(identity: Identity.instance) : null;
+
+  /// Bluetooth / Wi-Fi Direct to contacts nearby, for when there is no
+  /// network at all. Chat only; calls need the same Wi-Fi.
+  late final NearbyMode? _nearby = widget.realtime == null ? NearbyMode(identity: Identity.instance) : null;
   late final LocalCallRelay? _localCalls = _local == null
       ? null
       : LocalCallRelay(
@@ -242,8 +247,16 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
       if (_calls.isFree) localCalls.callEnded();
     });
     localCalls.addListener(_updateLocalMode);
-    _store.attachLocal(local);
+    final nearby = _nearby!;
+    NearbyMode.current = nearby;
+    nearby
+      ..onFrame = (peer, frame) {
+        if (frame['type'] != 'local.call') _store.handleLocal(peer, frame);
+      }
+      ..onPeerConnected = _store.localPeerConnected;
+    _store.attachLocal(LocalLinks([local, nearby]));
     await local.load();
+    await nearby.load();
     _realtime.addListener(_updateLocalMode);
     _updateLocalMode();
   }
@@ -265,6 +278,25 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
       _offlineTimer ??= Timer(const Duration(seconds: 4), () {
         _offlineTimer = null;
         if (!_realtime.isConnected && _foreground) local.want(true);
+      });
+    }
+    _updateNearby();
+  }
+
+  Timer? _nearbyTimer;
+
+  /// Nearby runs on the same rule: server unreachable and app open.
+  void _updateNearby() {
+    final nearby = _nearby;
+    if (nearby == null) return;
+    if (_realtime.isConnected || !_foreground) {
+      _nearbyTimer?.cancel();
+      _nearbyTimer = null;
+      nearby.want(false);
+    } else {
+      _nearbyTimer ??= Timer(const Duration(seconds: 4), () {
+        _nearbyTimer = null;
+        if (!_realtime.isConnected && _foreground) nearby.want(true);
       });
     }
   }
@@ -318,6 +350,7 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     BlockList.instance.attach(null);
     Identity.instance.detach();
     await _local?.want(false);
+    await _nearby?.want(false);
     await _realtime.stop();
     await widget.auth.signOut(deviceToken: _push?.token);
   }
@@ -328,6 +361,9 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     _realtime.removeListener(_updateLocalMode);
     _offlineTimer?.cancel();
     if (LocalMode.current == _local) LocalMode.current = null;
+    if (NearbyMode.current == _nearby) NearbyMode.current = null;
+    _nearbyTimer?.cancel();
+    _nearby?.dispose();
     _localCalls?.dispose();
     _local?.dispose();
     _calls.removeListener(_showCallScreenWhenNeeded);

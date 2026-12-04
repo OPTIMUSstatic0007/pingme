@@ -29,6 +29,25 @@ abstract class LocalChannel {
   bool send(String userId, Map<String, dynamic> frame);
 }
 
+/// Several direct links as one: the same Wi-Fi first, then nearby
+/// (Bluetooth / Wi-Fi Direct). A contact reachable both ways gets the
+/// faster Wi-Fi link.
+class LocalLinks implements LocalChannel {
+  LocalLinks(this.links);
+  final List<LocalChannel> links;
+
+  @override
+  bool isConnected(String userId) => links.any((l) => l.isConnected(userId));
+
+  @override
+  bool send(String userId, Map<String, dynamic> frame) {
+    for (final link in links) {
+      if (link.isConnected(userId) && link.send(userId, frame)) return true;
+    }
+    return false;
+  }
+}
+
 /// A PingMe phone announced on the local network.
 class LocalAnnouncement {
   const LocalAnnouncement({required this.name, required this.tag, required this.host, required this.port});
