@@ -5,6 +5,7 @@ from app.models.message import Message, MessageHide
 from app.models.call import Call
 from app.models.device_token import DeviceToken
 from app.models.block import Block
+from app.models.media import MediaFile
 
 __all__ = [
     "User",
@@ -16,4 +17,5 @@ __all__ = [
     "Call",
     "DeviceToken",
     "Block",
+    "MediaFile",
 ]

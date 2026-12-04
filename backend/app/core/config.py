@@ -41,6 +41,13 @@ class Settings(BaseSettings):
 
     WS_MAX_MESSAGE_BYTES: int = 64 * 1024
 
+    # Photos and PDFs sent in chats. Files are kept on disk (not in the
+    # database, so backups stay small) and deleted after MEDIA_RETENTION_HOURS;
+    # by then both phones have their own copy. Empty MEDIA_DIR = backend/media.
+    MEDIA_DIR: str = ""
+    MEDIA_RETENTION_HOURS: int = 48
+    MEDIA_MAX_BYTES: int = 16 * 1024 * 1024
+
     # Calls
     # Unanswered calls become "missed" after this many seconds.
     CALL_RING_TIMEOUT_SECONDS: int = 45

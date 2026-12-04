@@ -437,6 +437,12 @@ void main() {
 
 /// One chat between the store's user and [other].
 class OneChatApi implements ChatApi {
+  @override
+  Future<MediaInfo> uploadMedia(String conversationId, Uint8List bytes, {String? name}) =>
+      throw UnimplementedError();
+  @override
+  Future<Uint8List> downloadMedia(String mediaId) => throw UnimplementedError();
+
   OneChatApi(this.other);
   final PingMeUser other;
   List<ChatMessage> history = [];

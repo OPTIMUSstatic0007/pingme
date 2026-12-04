@@ -12,6 +12,7 @@ Never point it at your real development database.
 import asyncio
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,8 @@ os.environ["RATE_LIMIT_ENABLED"] = "true"
 os.environ["ALLOW_INSECURE_DEV_WS"] = "false"
 # Never send real pushes from tests; tests that need push install a fake.
 os.environ["FIREBASE_CREDENTIALS_FILE"] = ""
+# Uploaded photos and PDFs go to a throwaway folder.
+os.environ["MEDIA_DIR"] = tempfile.mkdtemp(prefix="pingme-media-")
 
 requires_db = pytest.mark.skipif(
     TEST_DATABASE_URL is None,

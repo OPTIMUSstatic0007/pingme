@@ -47,12 +47,16 @@ class ApiClient {
   Future<dynamic> putBytes(String path, Uint8List bytes, {String? token}) =>
       _send('PUT', path, bytes: bytes, token: token);
 
+  /// POST raw bytes (a photo or PDF sent in a chat); returns the JSON reply.
+  Future<dynamic> postBytes(String path, Uint8List bytes, {String? token, Map<String, String>? query}) =>
+      _send('POST', path, bytes: bytes, token: token, query: query, timeout: const Duration(minutes: 3));
+
   /// GET raw bytes (a photo).
-  Future<Uint8List> getBytes(String path, {String? token}) async {
+  Future<Uint8List> getBytes(String path, {String? token, Duration timeout = const Duration(seconds: 20)}) async {
     final request = http.Request('GET', Uri.parse('$_baseUrl$path'));
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
     final response = await http.Response.fromStream(
-      await _client.send(request).timeout(const Duration(seconds: 20)),
+      await _client.send(request).timeout(timeout),
     );
     if (response.statusCode >= 400) throw ApiException(response.statusCode, 'Request failed');
     return response.bodyBytes;
@@ -65,6 +69,7 @@ class ApiClient {
     Uint8List? bytes,
     String? token,
     Map<String, String>? query,
+    Duration timeout = const Duration(seconds: 15),
   }) async {
     final uri = Uri.parse('$_baseUrl$path').replace(queryParameters: query);
     final request = http.Request(method, uri)
@@ -74,7 +79,7 @@ class ApiClient {
     if (bytes != null) request.bodyBytes = bytes;
 
     final response = await http.Response.fromStream(
-      await _client.send(request).timeout(const Duration(seconds: 15)),
+      await _client.send(request).timeout(timeout),
     );
 
     final decoded = response.body.isEmpty ? null : jsonDecode(response.body);

@@ -21,7 +21,8 @@ _Last updated: 4 Dec 2026 (server on the Moto G34, nightly backups)_
 | Nightly encrypted backups (Phase 7) | Done: phone, PC and Google Drive |
 | End-to-end message encryption | Next |
 | Offline mode: chat and calls on the same Wi-Fi / hotspot (Phase 10B) | Done |
-| Photos and PDFs (Phase 11), nearby mode (Phase 10C to F) | Planned |
+| Photos and PDFs (Phase 11) | Done |
+| Nearby mode (Phase 10C to F) | Planned |
 
 ---
 
@@ -266,20 +267,25 @@ Notes:
 No S3 or Lambda needed: files live on our own server's disk and expire after 48 hours. No video.
 
 **Backend**
-- [ ] `media` table (owner, conversation, mime, size, sha256, created_at, expires_at) + migration
-- [ ] `POST /media` streamed upload to disk with random file names; real file type checked from the bytes; limits (photo after compression, PDF up to 10–15 MB); daily quota per user (e.g. 200 MB)
-- [ ] `GET /media/{id}` only for members of that conversation; streamed, supports Range
-- [ ] Hourly cleanup task deletes expired files and rows; media kept out of DB backups
-- [ ] Tests
+- [x] `media_files` table (uploader, conversation, kind, size, sha256, expires_at, removed_at) + migration
+- [x] `POST /media` streamed upload to disk, named by id; real file type checked from the bytes (JPEG, PNG, WebP, PDF); 16 MB limit; 30 uploads per 10 minutes per user
+- [ ] Daily quota per user (e.g. 200 MB)
+- [x] `GET /media/{id}` only for the two people in that chat; 410 once the file is gone
+- [x] Cleanup every 15 minutes deletes expired files (the row stays so the chat can say so), and stray files with no row; media is on disk, so DB backups stay small
+- [x] Delete for everyone also deletes the file
+- [x] Tests (13)
 
 **App**
-- [ ] Pick photo (`image_picker`) or PDF (`file_picker`)
-- [ ] Photos resized on the phone (about 1600 px, 200–400 KB) with GPS / EXIF removed; never resized on the server
-- [ ] Upload with progress and retry; queued in the outbox when offline
-- [ ] Message carries the media id and a tiny preview; photo and file bubbles
-- [ ] Photos auto-download on Wi-Fi, PDFs on tap; saved on the receiver's phone so they stay after the server copy expires
-- [ ] Full-screen photo viewer; PDFs open in the system viewer; save to gallery
-- [ ] "Media expired" state if it was never downloaded
+- [x] Pick a photo (`image_picker`, gallery or camera) or a PDF (`file_selector`)
+- [x] Photos resized on the phone (2048 px, quality 82); GPS and other EXIF removed, only the rotation kept
+- [x] Upload, then send; queued in the outbox when offline; refused files show the reason with tap to retry
+- [x] The signature covers the file's SHA-256 (`pingme-msg-v2`); the receiving phone checks the downloaded bytes against it
+- [x] Photo and PDF bubbles, caption optional; chat list and reply previews say "Photo" or the PDF name
+- [x] Files download when the bubble is shown and are kept on the phone after the server copy expires
+- [ ] Download only on Wi-Fi / PDFs on tap (both download straight away for now)
+- [x] Full-screen photo viewer (pinch to zoom); PDFs open in the phone's PDF app
+- [ ] Save to gallery
+- [x] "No longer on the server" state if it was never downloaded
 
 Notes:
 - Size estimate: ~100 photos + 20 PDFs a day is about 70 MB/day, so under ~150 MB on disk with 48-hour expiry. The phone or PC server is plenty

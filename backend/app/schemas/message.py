@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.keys import check_signature
 
@@ -10,7 +10,10 @@ MAX_MESSAGE_LENGTH = 4000
 
 class MessageCreate(BaseModel):
     conversation_id: UUID
-    content: str = Field(max_length=MAX_MESSAGE_LENGTH)
+    # With a photo or PDF this is an optional caption.
+    content: str = Field(default="", max_length=MAX_MESSAGE_LENGTH)
+    # A file uploaded with POST /media to this conversation.
+    media_id: UUID | None = None
     # Optional ID made by the phone; sending again with the same ID returns
     # the first message instead of creating a duplicate.
     client_id: str | None = Field(default=None, min_length=1, max_length=64)
@@ -24,12 +27,28 @@ class MessageCreate(BaseModel):
     def signature_shape(cls, value: str | None) -> str | None:
         return check_signature(value)
 
-    @field_validator("content")
-    @classmethod
-    def content_not_blank(cls, value: str) -> str:
-        if not value.strip():
+    @model_validator(mode="after")
+    def content_not_blank(self) -> "MessageCreate":
+        if self.media_id is None and not self.content.strip():
             raise ValueError("Message cannot be empty")
-        return value
+        return self
+
+
+class MediaInfo(BaseModel):
+    """A photo or PDF attached to a message."""
+
+    id: UUID
+    kind: str  # "image" or "pdf"
+    content_type: str
+    size: int
+    name: str | None = None
+    sha256: str
+    expires_at: datetime
+    # False once the server deleted the file (after 48 hours, or deleted for
+    # everyone). Phones keep the copy they already downloaded.
+    available: bool
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 REPLY_PREVIEW_LENGTH = 200
@@ -42,6 +61,8 @@ class ReplyPreview(BaseModel):
     sender_id: UUID
     content: str
     deleted_at: datetime | None = None
+    # "image" or "pdf" when the quoted message has a file.
+    media_kind: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -65,5 +86,6 @@ class MessageResponse(BaseModel):
     # Deleted for everyone: content is empty.
     deleted_at: datetime | None = None
     signature: str | None = None
+    media: MediaInfo | None = None
 
     model_config = ConfigDict(from_attributes=True)

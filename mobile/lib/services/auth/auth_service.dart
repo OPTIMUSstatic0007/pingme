@@ -189,7 +189,12 @@ class AuthService extends ChangeNotifier {
       _authorized((token) => _api.post(path, body: body, token: token));
 
   /// Raw bytes (e.g. a profile photo), with the signed-in user's token.
-  Future<Uint8List> authorizedBytes(String path) => _authorized((token) => _api.getBytes(path, token: token));
+  Future<Uint8List> authorizedBytes(String path, {Duration timeout = const Duration(seconds: 20)}) =>
+      _authorized((token) => _api.getBytes(path, token: token, timeout: timeout));
+
+  /// Upload raw bytes (a photo or PDF), with the signed-in user's token.
+  Future<dynamic> authorizedPostBytes(String path, Uint8List bytes, {Map<String, String>? query}) =>
+      _authorized((token) => _api.postBytes(path, bytes, token: token, query: query));
 
   Future<T> _authorized<T>(Future<T> Function(String? token) request) async {
     try {

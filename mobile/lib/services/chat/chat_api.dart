@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../auth/auth_service.dart';
 import 'chat_models.dart';
 
@@ -11,6 +13,12 @@ abstract class ChatApi {
 
   /// Delete for everyone (your own, within 1 hour) or only for you.
   Future<void> deleteMessage(String messageId, {required bool forEveryone});
+
+  /// Upload a photo or PDF for one chat (the server keeps it 48 hours).
+  Future<MediaInfo> uploadMedia(String conversationId, Uint8List bytes, {String? name});
+
+  /// Download a photo or PDF. Throws ApiException 410 once it is gone.
+  Future<Uint8List> downloadMedia(String mediaId);
 }
 
 class RestChatApi implements ChatApi {
@@ -44,4 +52,18 @@ class RestChatApi implements ChatApi {
   @override
   Future<void> deleteMessage(String messageId, {required bool forEveryone}) =>
       auth.authorizedDelete('/messages/$messageId?for_everyone=$forEveryone');
+
+  @override
+  Future<MediaInfo> uploadMedia(String conversationId, Uint8List bytes, {String? name}) async {
+    final json = await auth.authorizedPostBytes(
+      '/media/',
+      bytes,
+      query: {'conversation_id': conversationId, if (name != null) 'name': name},
+    );
+    return MediaInfo.fromJson((json as Map).cast<String, dynamic>());
+  }
+
+  @override
+  Future<Uint8List> downloadMedia(String mediaId) =>
+      auth.authorizedBytes('/media/$mediaId', timeout: const Duration(minutes: 3));
 }

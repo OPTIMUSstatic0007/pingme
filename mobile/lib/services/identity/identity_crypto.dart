@@ -46,13 +46,18 @@ bool verifySignature({
 ///
 /// Signed: which chat, who sent it, the phone's message id, and the text.
 /// The server can't change any of these without the signature breaking.
+/// A message with a photo or PDF also signs the file's SHA-256 (v2), so the
+/// server can't swap the file either.
 Uint8List messageSigningBytes({
   required String conversationId,
   required String senderId,
   required String clientId,
   required String content,
+  String? mediaSha256,
 }) =>
-    Uint8List.fromList(utf8.encode('pingme-msg-v1\n$conversationId\n$senderId\n$clientId\n$content'));
+    Uint8List.fromList(utf8.encode(mediaSha256 == null
+        ? 'pingme-msg-v1\n$conversationId\n$senderId\n$clientId\n$content'
+        : 'pingme-msg-v2\n$conversationId\n$senderId\n$clientId\n$mediaSha256\n$content'));
 
 /// The 60-digit security code two people compare to be sure they have each
 /// other's real keys. Both phones get the same digits, in the same order.

@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -60,6 +61,12 @@ class OfflineRealtime extends RealtimeService {
 }
 
 class OneChatApi implements ChatApi {
+  @override
+  Future<MediaInfo> uploadMedia(String conversationId, Uint8List bytes, {String? name}) =>
+      throw UnimplementedError();
+  @override
+  Future<Uint8List> downloadMedia(String mediaId) => throw UnimplementedError();
+
   OneChatApi(this.bobUser, [this.history = const []]);
   PingMeUser bobUser;
   List<ChatMessage> history;
