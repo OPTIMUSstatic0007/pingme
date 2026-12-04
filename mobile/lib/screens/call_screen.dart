@@ -84,6 +84,22 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
     setState(() {});
   }
 
+  /// Leave the call screen without hanging up (back does the same).
+  Widget _minimizeButton() {
+    final live = _call.phase != CallPhase.idle && _call.phase != CallPhase.ended;
+    return SizedBox(
+      width: 48,
+      height: 48,
+      child: live
+          ? IconButton(
+              tooltip: 'Back to chats (call continues)',
+              icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white, size: 30),
+              onPressed: () => Navigator.of(context).maybePop(),
+            )
+          : null,
+    );
+  }
+
   @override
   void dispose() {
     _call.removeListener(_onChange);
@@ -115,8 +131,9 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
     }
 
     return PopScope(
-      // Leaving the screen does not end the call by accident.
-      canPop: _call.phase == CallPhase.idle || _call.phase == CallPhase.ended,
+      // Back leaves the screen and keeps the call going; a bar at the top
+      // of the app leads back here.
+      canPop: true,
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.light,
         child: Scaffold(
@@ -138,14 +155,23 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
                   child: Column(
                     children: [
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.lock_outline_rounded, size: 14, color: Colors.white.withValues(alpha: 0.6)),
-                          const SizedBox(width: 6),
-                          Text(
-                            _call.video ? 'PingMe video call' : 'PingMe voice call',
-                            style: theme.textTheme.labelMedium?.copyWith(color: Colors.white.withValues(alpha: 0.6)),
+                          _minimizeButton(),
+                          Expanded(
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.lock_outline_rounded, size: 14, color: Colors.white.withValues(alpha: 0.6)),
+                                const SizedBox(width: 6),
+                                Text(
+                                  _call.video ? 'PingMe video call' : 'PingMe voice call',
+                                  style:
+                                      theme.textTheme.labelMedium?.copyWith(color: Colors.white.withValues(alpha: 0.6)),
+                                ),
+                              ],
+                            ),
                           ),
+                          const SizedBox(width: 48), // balances the button, keeps the label centred
                         ],
                       ),
                       const Spacer(),
@@ -286,7 +312,7 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
     const pipW = 112.0, pipH = 168.0;
 
     return PopScope(
-      canPop: _call.phase == CallPhase.idle || ended,
+      canPop: true, // back keeps the call going (see above)
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.light,
         child: Scaffold(
@@ -347,6 +373,7 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
                       ),
                       child: Column(
                         children: [
+                          Align(alignment: Alignment.centerLeft, child: _minimizeButton()),
                           Text(name, style: theme.textTheme.headlineSmall?.copyWith(color: Colors.white)),
                           const SizedBox(height: Space.xs),
                           Text(
