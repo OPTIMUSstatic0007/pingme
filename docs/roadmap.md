@@ -18,7 +18,7 @@ _Last updated: 4 Dec 2026 (server on the Moto G34, nightly backups)_
 | App UI: chats, profile, settings, privacy, blocking, green theme | Done |
 | Identity keys, signed messages, security codes (Phase 10A) | Done |
 | Server | Live on our own Moto G34 (Termux + Tailscale Funnel), since 4 Dec 2026 |
-| Nightly encrypted backups (Phase 7) | Done: phone + PC; Google Drive copy once linked |
+| Nightly encrypted backups (Phase 7) | Done: phone, PC and Google Drive |
 | End-to-end message encryption | Next |
 | Photos and PDFs (Phase 11), offline mode (Phase 10B to F) | Planned |
 
@@ -176,7 +176,7 @@ How it works and how to restore: [docs/backups.md](backups.md).
 **Server backups**
 - [x] Nightly `pg_dump` via cron
 - [x] Encrypt each dump with `age` before it leaves the server
-- [ ] Upload with `rclone` to a free destination: Google Drive (15 GB, no card needed). Script ready; needs the one-time Google sign-in
+- [x] Upload with `rclone` to a free destination: Google Drive (15 GB, no card needed)
 - [x] Keep a second copy on a home machine (3-2-1 rule: 3 copies, 2 places, 1 off-site)
 - [x] Retention: 7 daily, 4 weekly, 3 monthly
 - [x] **Restore test** into a throwaway database. An untested backup does not count. Runs every night as part of the backup, and the PC checks the newest copy decrypts

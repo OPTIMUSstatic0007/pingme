@@ -7,7 +7,8 @@
 # 3. Encrypt the bundle with age. The phone only has the public half of the
 #    key (backup-recipient.txt); only the PC can decrypt.
 # 4. Keep 7 daily, 4 weekly (Sunday) and 3 monthly (1st) copies.
-# 5. Copy to Google Drive if an rclone remote called "gdrive" exists.
+# 5. Copy to Google Drive if an rclone remote called "gdrive" exists. Only
+#    the encrypted .tar.age files are ever sent.
 #    Copy only, never sync: a wiped phone must not wipe the Drive copies.
 #
 # Nothing unencrypted is left on disk. Safe to run by hand.
@@ -83,10 +84,10 @@ log "ok $NAME $size rows=[$restored]"
 
 # --- 5. off the phone -------------------------------------------------------------
 if rclone listremotes 2>/dev/null | grep -qx 'gdrive:'; then
-  if rclone copy "$OUT" gdrive:PingMe-backups --exclude '*.part' 2>> "$LOG"; then
-    rclone delete gdrive:PingMe-backups/daily --min-age 8d 2>> "$LOG" || true
-    rclone delete gdrive:PingMe-backups/weekly --min-age 29d 2>> "$LOG" || true
-    rclone delete gdrive:PingMe-backups/monthly --min-age 93d 2>> "$LOG" || true
+  if rclone copy "$OUT" gdrive:PingMe-backups --include '/{daily,weekly,monthly}/pingme-*.tar.age' 2>> "$LOG"; then
+    rclone delete gdrive:PingMe-backups/daily --min-age 8d 2>/dev/null || true
+    rclone delete gdrive:PingMe-backups/weekly --min-age 29d 2>/dev/null || true
+    rclone delete gdrive:PingMe-backups/monthly --min-age 93d 2>/dev/null || true
     log "ok copied to Google Drive"
   else
     log "WARN Google Drive copy failed (will retry tomorrow)"

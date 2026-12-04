@@ -11,7 +11,7 @@ The PingMe server runs on the Moto G34. Everything on it is backed up every nigh
 3. Bundles the dump with the server's config: `backend/.env`, the Firebase service account, the database passwords, `start.sh`, the crontab and the Tailscale state, which brings back the same public address.
 4. Encrypts the bundle with [age](https://age-encryption.org). The phone has only the public half of the key, so it can lock backups but not open them.
 5. Keeps 7 daily, 4 weekly (Sundays) and 3 monthly (the 1st) copies in `~/pingme/backups/`.
-6. Copies them to Google Drive (`PingMe-backups` folder) once the `gdrive` rclone remote exists. It only copies, never syncs, so a wiped phone can't wipe the Drive copies.
+6. Copies them to Google Drive (`PingMe-backups` folder), linked 4 Dec 2026. It only copies, never syncs, so a wiped phone can't wipe the Drive copies. Only the encrypted `.tar.age` files are ever uploaded.
 
 **10:00 on the PC, or at login if the PC was off** (`deploy/pc/pull-backups.ps1`, the "PingMe backups" scheduled task):
 
@@ -65,9 +65,17 @@ Using the least access: rclone can see only the files it created itself (`drive.
 
 ```bash
 rclone authorize drive --drive-scope drive.file      # on the PC: signs in with Google, prints a token
-ssh moto 'rclone config create gdrive drive scope drive.file token "<token JSON>"'
+# then write ~/.config/rclone/rclone.conf on the phone (chmod 600):
+#   [gdrive]
+#   type = drive
+#   scope = drive.file
+#   token = <token JSON on one line>
 ssh moto '~/pingme/backup.sh'                          # first copy goes up now
 ```
+
+## Google's shared rclone app
+
+rclone warns that its shared Google sign-in app is being retired during 2026. If the Drive copy starts failing (`WARN Google Drive copy failed` in `backup.log`), make our own free Google client ID ([rclone guide](https://rclone.org/drive/#making-your-own-client-id)) and link Drive again with it. The phone and PC copies keep working either way.
 
 ## Checking it's working
 
