@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.user import User
+from app.repositories.message_repository import not_hidden_for
 
 
 class ConversationRepository:
@@ -79,7 +80,7 @@ class ConversationRepository:
             for m in (
                 await self.db.scalars(
                     select(Message)
-                    .where(Message.conversation_id.in_(ids))
+                    .where(Message.conversation_id.in_(ids), not_hidden_for(user_id))
                     .distinct(Message.conversation_id)
                     .order_by(Message.conversation_id, Message.created_at.desc(), Message.id.desc())
                 )
@@ -93,6 +94,8 @@ class ConversationRepository:
                         Message.conversation_id.in_(ids),
                         Message.sender_id != user_id,
                         Message.read_at.is_(None),
+                        Message.deleted_at.is_(None),
+                        not_hidden_for(user_id),
                     )
                     .group_by(Message.conversation_id)
                 )

@@ -72,6 +72,7 @@ class SettingsSections extends StatelessWidget {
         final receipts = me?.readReceipts ?? true;
         final photo = me?.photoVisibility ?? 'everyone';
         final notify = me?.notifyMessages ?? true;
+        final lastSeen = me?.showLastSeen ?? true;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -83,6 +84,13 @@ class SettingsSections extends StatelessWidget {
                 subtitle: const Text("Off: others don't see when you read their messages, and you don't see theirs."),
                 value: receipts,
                 onChanged: (v) => _change(context, () => auth.updateSettings(readReceipts: v)),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.schedule_rounded),
+                title: const Text('Last seen & online'),
+                subtitle: const Text("Off: others don't see when you're online or were last seen, and you don't see theirs."),
+                value: lastSeen,
+                onChanged: (v) => _change(context, () => auth.updateSettings(showLastSeen: v)),
               ),
               ListTile(
                 leading: const Icon(Icons.account_circle_outlined),

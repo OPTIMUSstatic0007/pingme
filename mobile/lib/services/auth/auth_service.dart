@@ -19,6 +19,7 @@ class PingMeUser {
     this.readReceipts,
     this.photoVisibility,
     this.notifyMessages,
+    this.showLastSeen,
   });
 
   factory PingMeUser.fromJson(Map<String, dynamic> json) => PingMeUser(
@@ -30,6 +31,7 @@ class PingMeUser {
         readReceipts: json['read_receipts'] as bool?,
         photoVisibility: json['photo_visibility'] as String?,
         notifyMessages: json['notify_messages'] as bool?,
+        showLastSeen: json['show_last_seen'] as bool?,
       );
 
   final String id;
@@ -46,6 +48,7 @@ class PingMeUser {
   final bool? readReceipts;
   final String? photoVisibility; // "everyone" or "nobody"
   final bool? notifyMessages;
+  final bool? showLastSeen;
 
   /// What to show as the person's name.
   String get name => displayName ?? username;
@@ -59,6 +62,7 @@ class PingMeUser {
         if (readReceipts != null) 'read_receipts': readReceipts,
         if (photoVisibility != null) 'photo_visibility': photoVisibility,
         if (notifyMessages != null) 'notify_messages': notifyMessages,
+        if (showLastSeen != null) 'show_last_seen': showLastSeen,
       };
 }
 
@@ -206,8 +210,14 @@ class AuthService extends ChangeNotifier {
   }
 
   /// Change privacy and notification settings (only the given ones).
-  Future<void> updateSettings({bool? readReceipts, String? photoVisibility, bool? notifyMessages}) async {
+  Future<void> updateSettings({
+    bool? readReceipts,
+    String? photoVisibility,
+    bool? notifyMessages,
+    bool? showLastSeen,
+  }) async {
     final body = {
+      if (showLastSeen != null) 'show_last_seen': showLastSeen,
       if (readReceipts != null) 'read_receipts': readReceipts,
       if (photoVisibility != null) 'photo_visibility': photoVisibility,
       if (notifyMessages != null) 'notify_messages': notifyMessages,

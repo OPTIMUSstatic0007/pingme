@@ -71,6 +71,12 @@ class User(Base):
     # Push notifications for new messages (calls always ring).
     notify_messages: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
+    # Off: others don't see when you're online or last seen, and you don't
+    # see theirs.
+    show_last_seen: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # When the user's live connection last closed (or opened).
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         default=True,

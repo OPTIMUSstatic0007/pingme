@@ -11,7 +11,8 @@ from app.core.time import utcnow
 from app.models.block import Block
 from app.models.user import User, UserAvatar
 from app.repositories.user_repository import UserRepository
-from app.schemas.user import DeleteAccount, PublicUser, UserResponse, UserUpdate
+from app.schemas.user import DeleteAccount, Presence, PublicUser, UserResponse, UserUpdate
+from app.services.presence import presence_of
 from app.services.privacy import has_blocked
 from app.websocket.connection_manager import manager
 
@@ -77,6 +78,8 @@ async def update_me(
         current_user.photo_visibility = request.photo_visibility
     if request.notify_messages is not None:
         current_user.notify_messages = request.notify_messages
+    if request.show_last_seen is not None:
+        current_user.show_last_seen = request.show_last_seen
 
     return await repository.save(current_user)
 
@@ -170,6 +173,19 @@ async def get_avatar(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.get("/{user_id}/presence", response_model=Presence)
+async def get_presence(
+    user_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Online / last seen. Empty when either person hides it, or after a block."""
+    target = await db.get(User, user_id)
+    if target is None or not target.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return await presence_of(db, current_user, target)
 
 
 # --- blocking ---------------------------------------------------------------

@@ -44,6 +44,10 @@ class OfflineApi implements ChatApi {
 
   @override
   Future<String> startConversation(String username) async => throw const SocketException('offline');
+
+  @override
+  Future<void> deleteMessage(String messageId, {required bool forEveryone}) async =>
+      throw const SocketException('offline');
 }
 
 void main() {

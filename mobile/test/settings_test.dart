@@ -25,14 +25,22 @@ class SettingsAuth extends AuthService {
   bool get isSignedIn => true;
 
   @override
-  Future<void> updateSettings({bool? readReceipts, String? photoVisibility, bool? notifyMessages}) async {
-    calls.add('settings:$readReceipts,$photoVisibility,$notifyMessages');
+  Future<void> updateSettings({
+    bool? readReceipts,
+    String? photoVisibility,
+    bool? notifyMessages,
+    bool? showLastSeen,
+  }) async {
+    calls.add(showLastSeen != null
+        ? 'last_seen:$showLastSeen'
+        : 'settings:$readReceipts,$photoVisibility,$notifyMessages');
     _me = PingMeUser(
       id: _me.id,
       username: _me.username,
       readReceipts: readReceipts ?? _me.readReceipts,
       photoVisibility: photoVisibility ?? _me.photoVisibility,
       notifyMessages: notifyMessages ?? _me.notifyMessages,
+      showLastSeen: showLastSeen ?? _me.showLastSeen,
     );
     notifyListeners();
   }
@@ -63,6 +71,8 @@ void main() {
 
     await tester.tap(find.text('Read receipts'));
     await tester.pump();
+    await tester.tap(find.text('Last seen & online'));
+    await tester.pump();
     await tester.tap(find.text('Nobody'));
     await tester.pump();
     await tester.tap(find.text('Message notifications'));
@@ -70,10 +80,12 @@ void main() {
 
     expect(auth.calls, [
       'settings:false,null,null',
+      'last_seen:false',
       'settings:null,nobody,null',
       'settings:null,null,false',
     ]);
     expect(auth.user!.readReceipts, isFalse);
+    expect(auth.user!.showLastSeen, isFalse);
   });
 
   testWidgets('sign out on all phones ends every session, then this one', (tester) async {
@@ -81,6 +93,7 @@ void main() {
     final log = <String>[];
     await pumpSettings(tester, auth, log);
 
+    await tester.ensureVisible(find.text('Sign out on all phones'));
     await tester.tap(find.text('Sign out on all phones'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sign out everywhere'));

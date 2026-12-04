@@ -27,6 +27,7 @@ from app.core.rate_limit import limiter
 from app.database.session import AsyncSessionLocal
 from app.schemas.signaling import SignalingMessage
 from app.services.chat_service import deliver_pending
+from app.services.presence import announce, unwatch
 from app.websocket.call_tracker import CallTracker
 from app.websocket.chat_handler import handle_chat
 from app.websocket.connection_manager import manager
@@ -125,6 +126,7 @@ async def secure_websocket_endpoint(websocket: WebSocket):
         {"from": "server", "type": "connected", "payload": {"user_id": user_id}}
     )
     await call_tracker.on_connect(user_id)
+    run_detached(announce(user_id))
     try:
         await deliver_pending(UUID(user_id))
     except Exception:
@@ -187,6 +189,8 @@ async def _relay_loop(websocket: WebSocket, user_id: str) -> None:
             # that replaced it keeps the call going. Runs as its own task so
             # the peer is still told even if this handler is being cancelled.
             run_detached(call_tracker.on_disconnect(user_id))
+            unwatch(user_id)
+            run_detached(announce(user_id))
         logger.info(
             f"cleanup user={user_id!r} removed={removed} "
             f"active={list(manager.active_connections.keys())}"
