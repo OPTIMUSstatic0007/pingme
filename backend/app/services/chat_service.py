@@ -27,14 +27,17 @@ from sqlalchemy import and_, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
+from app.core.keys import check_signature
 from app.core.config import settings
 from app.core.rate_limit import limiter
 from app.core.time import utcnow
 from app.database.session import AsyncSessionLocal
 from app.models.conversation import Conversation
+from app.models.media import MediaFile
 from app.models.message import Message, MessageHide
 from app.models.user import User
 from app.schemas.message import MAX_MESSAGE_LENGTH, MessageResponse
+from app.services import media_service
 from app.services.push_service import get_push_sender
 from app.websocket.connection_manager import manager
 from app.services.privacy import blocked_either_way, has_blocked, receipts_between
@@ -74,8 +77,10 @@ async def _conversation_for(db, conversation_id: UUID, user_id: UUID) -> Convers
     return conversation
 
 
-def validate_content(content: str) -> str:
-    if not isinstance(content, str) or not content.strip():
+def validate_content(content: str | None, with_media: bool = False) -> str:
+    if with_media and content is None:
+        content = ""  # a photo or PDF needs no caption
+    if not isinstance(content, str) or (not with_media and not content.strip()):
         raise ChatError("Message cannot be empty", status=422)
     if len(content) > MAX_MESSAGE_LENGTH:
         raise ChatError(f"Message is longer than {MAX_MESSAGE_LENGTH} characters", status=422)
@@ -89,9 +94,15 @@ async def send_message(
     content: str,
     client_id: str | None = None,
     reply_to_id: UUID | None = None,
+    signature: str | None = None,
+    media_id: UUID | None = None,
 ) -> Message:
     """Save the message, then deliver it (live, or by push if offline)."""
-    content = validate_content(content)
+    content = validate_content(content, with_media=media_id is not None)
+    try:
+        signature = check_signature(signature)
+    except ValueError as e:
+        raise ChatError(str(e), status=422)
 
     async with AsyncSessionLocal() as db:
         conversation = await _conversation_for(db, conversation_id, sender)
@@ -116,12 +127,27 @@ async def send_message(
             if quoted is None or quoted.conversation_id != conversation_id:
                 raise ChatError("The message you replied to was not found", status=422)
 
+        if media_id is not None:
+            media = await db.get(MediaFile, media_id)
+            if (
+                media is None
+                or media.uploader_id != sender
+                or media.conversation_id != conversation_id
+            ):
+                raise ChatError("File not found", status=422)
+            if not media.available:
+                raise ChatError("This file is no longer on the server. Send it again.", status=422)
+            if await db.scalar(select(Message.id).where(Message.media_id == media_id)):
+                raise ChatError("This file was already sent", status=422)
+
         message = Message(
             conversation_id=conversation_id,
             sender_id=sender,
             content=content,
             client_id=client_id,
             reply_to_id=reply_to_id,
+            signature=signature,
+            media_id=media_id,
         )
         db.add(message)
         conversation.updated_at = utcnow()  # chat list sorts by latest activity
@@ -138,7 +164,7 @@ async def send_message(
             return existing
         await db.refresh(message)
         # Load the quoted message now; the session is closed before it is sent.
-        await db.refresh(message, ["reply_to"])
+        await db.refresh(message, ["reply_to", "media"])
 
     payload = message_json(message)
     event = {"from": str(sender), "type": "chat.message", "payload": {"message": payload}}
@@ -296,8 +322,12 @@ async def delete_message(user: UUID, message_id: UUID, for_everyone: bool) -> No
                 status=403,
             )
         message.content = ""
+        message.signature = None
         message.reply_to_id = None
         message.deleted_at = utcnow()
+        if message.media is not None:
+            media_service.remove_file(message.media)
+            message.media = None
         await db.commit()
         recipient = _other(conversation, user)
         event = {

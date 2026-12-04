@@ -159,7 +159,7 @@ def test_lookup_by_username_hides_email(client):
     alice, bob = new_user(client), new_user(client)
     response = client.get("/users/lookup", params={"username": bob["username"]}, headers=alice["headers"])
     assert response.status_code == 200
-    assert response.json() == {"id": bob["id"], "username": bob["username"], "display_name": None, "about": None, "avatar_url": None}
+    assert response.json() == {"id": bob["id"], "username": bob["username"], "display_name": None, "about": None, "avatar_url": None, "identity_key": None}
 
 
 def test_lookup_unknown_username_and_needs_login(client):

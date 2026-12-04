@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +11,9 @@ import 'core/server_discovery.dart';
 import 'screens/call_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
+import 'services/identity/identity.dart';
+import 'services/local/local_call_relay.dart';
+import 'services/local/local_mode.dart';
 import 'services/auth/auth_service.dart';
 import 'services/call/call_controller.dart';
 import 'services/call/call_media.dart';
@@ -143,13 +148,37 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     sendFrame: _realtime.sendFrame,
   );
   late final CallController _calls = CallController(
-    send: (to, type, payload) =>
-        _realtime.signaling.send(recipientId: to, type: type, payload: payload),
+    send: (to, type, payload) async {
+      // Offline mode: calls with a contact on the same Wi-Fi.
+      final local = _localCalls;
+      if (local != null && local.routes(to, serverUp: _realtime.isConnected) && local.send(to, type, payload)) return;
+      await _realtime.signaling.send(recipientId: to, type: type, payload: payload);
+    },
     createMedia: widget.createMedia ?? WebRtcCallMedia.new,
-    iceConfiguration: () async =>
-        iceConfigurationFrom(await widget.auth.authorizedGet('/calls/ice-servers') as Map<String, dynamic>),
+    iceConfiguration: () async {
+      // On the same Wi-Fi the phones reach each other directly: no STUN or
+      // TURN servers (which need internet) are wanted.
+      final peer = _calls.peer?.id;
+      final local = _localCalls;
+      if (local != null && peer != null && local.routes(peer, serverUp: _realtime.isConnected)) {
+        return {'iceServers': <Map<String, dynamic>>[]};
+      }
+      return iceConfigurationFrom(await widget.auth.authorizedGet('/calls/ice-servers') as Map<String, dynamic>);
+    },
     onCallUiShouldClose: PushService.endCallUi,
   );
+  late final LocalMode? _local = widget.realtime == null ? LocalMode(identity: Identity.instance) : null;
+  late final LocalCallRelay? _localCalls = _local == null
+      ? null
+      : LocalCallRelay(
+          local: _local,
+          myName: () => widget.auth.user?.name ?? 'PingMe',
+          isFree: () => _calls.isFree,
+          ringing: () => const {CallPhase.outgoing, CallPhase.incoming, CallPhase.connecting}.contains(_calls.phase),
+          deliver: _calls.handleMessage,
+        );
+  Timer? _offlineTimer;
+  bool _foreground = true;
   PushService? _push;
   bool _callScreenOpen = false;
 
@@ -161,9 +190,14 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     if (widget.realtime == null) BlockList.instance.load();
     _realtime.chatHandler = _store.handleEvent;
     _realtime.callHandler = _calls.handleMessage;
-    _realtime.onConnected = _store.flushOutbox;
+    _realtime.onConnected = () {
+      _store.flushOutbox();
+      Identity.instance.publish(widget.auth); // in case it failed earlier
+    };
     _calls.addListener(_showCallScreenWhenNeeded);
     WidgetsBinding.instance.addObserver(this);
+    _startLocalMode();
+    if (widget.realtime == null) _startIdentity();
     _startChats();
     _realtime.start();
     // A restarted tunnel publishes a new address: follow it straight away.
@@ -171,6 +205,67 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     if (widget.realtime == null && PushService.available) {
       _push = PushService(widget.auth)..onCallAccepted = _acceptFromLockScreen;
       _push!.start().catchError((Object e) => debugPrint('[Shell] push start failed: $e'));
+    }
+  }
+
+  /// Load or create this phone's identity key, then publish its public half.
+  Future<void> _startIdentity() async {
+    try {
+      await Identity.instance.attach(widget.auth.user!.id);
+      await Identity.instance.publish(widget.auth);
+    } catch (e) {
+      debugPrint('[Shell] identity key unavailable: $e');
+    }
+  }
+
+  /// Offline mode: talk to contacts on the same Wi-Fi while the server
+  /// can't be reached (after a few seconds, so a quick reconnect doesn't
+  /// start it) and the app is open.
+  Future<void> _startLocalMode() async {
+    final local = _local;
+    if (local == null) return;
+    LocalMode.current = local;
+    final localCalls = _localCalls!;
+    local
+      ..onFrame = (peer, frame) {
+        if (frame['type'] == 'local.call') {
+          localCalls.handleFrame(peer, (frame['payload'] as Map? ?? const {}).cast<String, dynamic>());
+        } else {
+          _store.handleLocal(peer, frame);
+        }
+      }
+      ..onPeerConnected = _store.localPeerConnected
+      ..onPeerLost = localCalls.peerLost;
+    // A call over Wi-Fi keeps offline mode running until it ends, even if
+    // the server comes back or the app goes to the background.
+    _calls.addListener(() {
+      if (_calls.isFree) localCalls.callEnded();
+    });
+    localCalls.addListener(_updateLocalMode);
+    _store.attachLocal(local);
+    await local.load();
+    _realtime.addListener(_updateLocalMode);
+    _updateLocalMode();
+  }
+
+  void _updateLocalMode() {
+    final local = _local;
+    if (local == null) return;
+    final inLocalCall = _localCalls?.active ?? false;
+    final offline = (!_realtime.isConnected && _foreground) || inLocalCall;
+    if (inLocalCall) {
+      _offlineTimer?.cancel();
+      _offlineTimer = null;
+      local.want(true);
+    } else if (!offline) {
+      _offlineTimer?.cancel();
+      _offlineTimer = null;
+      local.want(false);
+    } else {
+      _offlineTimer ??= Timer(const Duration(seconds: 4), () {
+        _offlineTimer = null;
+        if (!_realtime.isConnected && _foreground) local.want(true);
+      });
     }
   }
 
@@ -191,6 +286,8 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Android may kill a backgrounded app without warning: save first.
     if (state == AppLifecycleState.paused) _store.saveNow();
+    _foreground = state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
+    _updateLocalMode();
   }
 
   /// Open the call screen for any new call, wherever the user is in the app.
@@ -219,6 +316,8 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     await AvatarImages.instance.clear();
     People.instance.clear();
     BlockList.instance.attach(null);
+    Identity.instance.detach();
+    await _local?.want(false);
     await _realtime.stop();
     await widget.auth.signOut(deviceToken: _push?.token);
   }
@@ -226,6 +325,11 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _realtime.removeListener(_updateLocalMode);
+    _offlineTimer?.cancel();
+    if (LocalMode.current == _local) LocalMode.current = null;
+    _localCalls?.dispose();
+    _local?.dispose();
     _calls.removeListener(_showCallScreenWhenNeeded);
     _calls.dispose();
     _push?.dispose();

@@ -53,6 +53,8 @@ async def send_message(
             request.content,
             request.client_id,
             request.reply_to_id,
+            request.signature,
+            request.media_id,
         )
     except ChatError as e:
         status_code = status.HTTP_403_FORBIDDEN if e.status == 404 else e.status

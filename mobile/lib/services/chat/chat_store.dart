@@ -6,7 +6,12 @@ import 'package:flutter/foundation.dart';
 import 'chat_api.dart';
 import 'chat_cache.dart';
 import 'chat_models.dart';
+import 'media_files.dart';
+import '../api/api_client.dart' show ApiException;
 import '../../ui/people.dart';
+import '../blocks.dart';
+import '../identity/identity.dart';
+import '../local/local_mode.dart';
 
 /// Chat state for the signed-in user: chat list, messages, ticks, typing and
 /// the outbox of messages not yet confirmed by the server.
@@ -14,6 +19,11 @@ import '../../ui/people.dart';
 /// Messages are added on screen immediately (clock icon) and sent over /ws.
 /// If the connection is down they wait in the outbox and are re-sent when it
 /// comes back; the same client_id means the server never stores them twice.
+///
+/// Offline mode: while the server can't be reached, messages also go
+/// straight to the other phone if it is on the same Wi-Fi ([LocalChannel]).
+/// They stay in the outbox and still go to the server later; the other
+/// phone matches the server's copy to its local one by sender + client_id.
 class ChatStore extends ChangeNotifier {
   ChatStore({
     required this.api,
@@ -21,10 +31,12 @@ class ChatStore extends ChangeNotifier {
     required bool Function(Map<String, dynamic> frame) sendFrame,
     Random? random,
     ChatCache? cache,
+    MediaFiles? mediaFiles,
     this.saveDelay = const Duration(milliseconds: 500),
   })  : _sendFrame = sendFrame,
         _random = random ?? Random.secure(),
-        _cache = cache;
+        _cache = cache,
+        mediaFiles = mediaFiles ?? AppMediaFiles();
 
   final ChatApi api;
   final String myId;
@@ -35,6 +47,21 @@ class ChatStore extends ChangeNotifier {
   ChatCache? _cache;
   final Duration saveDelay;
   Timer? _saveTimer;
+
+  /// Phone-to-phone link on the same Wi-Fi (offline mode), if running.
+  LocalChannel? _local;
+
+  /// Photos and PDFs on this phone.
+  final MediaFiles mediaFiles;
+
+  /// Messages whose file is being uploaded (by client id).
+  final Set<String> _uploading = {};
+
+  /// Downloads in progress (by client id).
+  final Map<String, Future<String?>> _downloads = {};
+
+  /// Why a file couldn't be shown (by client id).
+  final Map<String, String> _mediaErrors = {};
 
   static const pageSize = 50;
   static const _typingTimeout = Duration(seconds: 6);
@@ -73,6 +100,8 @@ class ChatStore extends ChangeNotifier {
 
   void attachCache(ChatCache cache) => _cache = cache;
 
+  void attachLocal(LocalChannel local) => _local = local;
+
   /// Show what the phone saved last time, before the network answers.
   Future<void> restore() async {
     final cache = _cache;
@@ -84,6 +113,7 @@ class ChatStore extends ChangeNotifier {
       _conversations = List.of(snapshot.conversations);
       _sortConversations();
       People.instance.addAll(_conversations.map((c) => c.otherUser));
+      Identity.instance.contactsSeen(_conversations.map((c) => c.otherUser));
     }
     final waiting = snapshot.outbox.toSet();
     snapshot.messages.forEach((conversationId, cached) {
@@ -139,6 +169,7 @@ class ChatStore extends ChangeNotifier {
       _conversations = await api.conversations();
       _sortConversations();
       People.instance.addAll(_conversations.map((c) => c.otherUser));
+      Identity.instance.contactsSeen(_conversations.map((c) => c.otherUser));
       lastError = null;
     } catch (e) {
       lastError = 'Could not load chats';
@@ -193,6 +224,117 @@ class ChatStore extends ChangeNotifier {
   }
 
   // --- sending ---------------------------------------------------------------
+
+  bool isUploading(ChatMessage message) => _uploading.contains(message.clientId);
+  bool isDownloading(ChatMessage message) => _downloads.containsKey(message.clientId);
+  String? mediaError(ChatMessage message) => _mediaErrors[message.clientId];
+
+  /// Send a photo or PDF from [path] (a picked file), with an optional
+  /// caption. The file is copied into the app first, so it stays on this
+  /// phone. Throws [MediaFileError] for a file that can't be sent.
+  Future<void> sendMedia(
+    String conversationId,
+    String path, {
+    String? name,
+    String caption = '',
+    ChatMessage? replyTo,
+  }) async {
+    final file = await mediaFiles.import(path);
+    final message = ChatMessage(
+      clientId: _newClientId(),
+      conversationId: conversationId,
+      senderId: myId,
+      content: caption.trim(),
+      createdAt: DateTime.now(),
+      replyTo: replyTo?.id == null || replyTo!.deleted ? null : ReplyPreview.of(replyTo),
+      media: MediaInfo(
+        kind: file.kind,
+        contentType: file.contentType,
+        size: file.size,
+        sha256: file.sha256,
+        name: file.kind == 'pdf' ? name : null,
+        localPath: file.path,
+      ),
+    );
+    (_messages[conversationId] ??= []).add(message);
+    _outbox.add(message);
+    _touchConversation(conversationId, message);
+    _trySend(message);
+    notifyListeners();
+  }
+
+  Future<void> _upload(ChatMessage message) async {
+    final media = message.media!;
+    if (!_uploading.add(message.clientId)) return;
+    notifyListeners();
+    try {
+      final bytes = await mediaFiles.read(media.localPath!);
+      final saved = await api.uploadMedia(message.conversationId, bytes, name: media.name);
+      if (saved.sha256 != media.sha256) throw ApiException(422, 'The upload was damaged. Try again.');
+      media.adopt(saved);
+      _uploading.remove(message.clientId);
+      if (_outbox.contains(message)) _trySend(message);
+    } on ApiException catch (e) {
+      // The server refused the file: retrying won't help (401 is retried
+      // by the auth layer; 408/429 and 5xx are temporary).
+      if (e.statusCode >= 400 && e.statusCode < 500 && e.statusCode != 408 && e.statusCode != 429) {
+        message
+          ..failed = true
+          ..error = e.message;
+        _outbox.remove(message);
+      }
+    } catch (e) {
+      // No connection: it stays in the outbox and is retried on reconnect.
+      debugPrint('[ChatStore] upload waiting: $e');
+    } finally {
+      _uploading.remove(message.clientId);
+      notifyListeners();
+    }
+  }
+
+  /// This phone's copy of a message's photo or PDF, downloading it if
+  /// needed. Null if it can't be had ([mediaError] says why).
+  Future<String?> mediaPath(ChatMessage message) async {
+    final media = message.media;
+    if (media == null) return null;
+    final local = media.localPath;
+    if (local != null && await mediaFiles.exists(local)) return local;
+    if (media.id == null) return null;
+    if (!media.available) {
+      _mediaErrors[message.clientId] = 'No longer on the server. Files are kept there for 48 hours.';
+      return null;
+    }
+    return _downloads[message.clientId] ??= _download(message).whenComplete(() {
+      _downloads.remove(message.clientId);
+      notifyListeners();
+    });
+  }
+
+  Future<String?> _download(ChatMessage message) async {
+    final media = message.media!;
+    _mediaErrors.remove(message.clientId);
+    notifyListeners();
+    try {
+      final bytes = await api.downloadMedia(media.id!);
+      if (sha256Hex(bytes) != media.sha256) {
+        // Not the file the sender signed.
+        _mediaErrors[message.clientId] = 'This file was changed on the way, so it was not saved.';
+        return null;
+      }
+      final path = await mediaFiles.save(media.id!, media.kind, bytes);
+      media.localPath = path;
+      return path;
+    } on ApiException catch (e) {
+      if (e.statusCode == 410) media.available = false;
+      _mediaErrors[message.clientId] = e.statusCode == 410
+          ? 'No longer on the server. Files are kept there for 48 hours.'
+          : 'Couldn\'t download. Tap to try again.';
+      return null;
+    } catch (_) {
+      _mediaErrors[message.clientId] = 'Couldn\'t download. Tap to try again.';
+      return null;
+    }
+  }
 
   void send(String conversationId, String text, {ChatMessage? replyTo}) {
     final content = text.trim();
@@ -283,7 +425,12 @@ class ChatStore extends ChangeNotifier {
 
   void _applyDeleted(String conversationId, String messageId, DateTime at) {
     for (final m in _messages[conversationId] ?? const <ChatMessage>[]) {
-      if (m.id == messageId) m.markDeleted(at);
+      if (m.id == messageId) {
+        // The sender took it back: remove this phone's copy of the file too.
+        final file = m.media?.localPath;
+        if (file != null) mediaFiles.delete(file);
+        m.markDeleted(at);
+      }
       final quoted = m.replyTo;
       if (quoted != null && quoted.id == messageId) {
         quoted
@@ -296,21 +443,166 @@ class ChatStore extends ChangeNotifier {
   }
 
   void sendTyping(String conversationId, bool typing) {
-    _sendFrame({
+    final frame = {
       'type': 'chat.typing',
       'payload': {'conversation_id': conversationId, 'typing': typing},
+    };
+    if (!_sendFrame(frame)) _sendToPeer(conversationId, {...frame, 'type': 'local.typing'});
+  }
+
+  bool _trySend(ChatMessage message) {
+    // Signed when first sent (the key may still be loading right after start).
+    message.signature ??= Identity.instance.sign(message);
+    final media = message.media;
+    if (media != null && media.id == null) {
+      // The file goes up first; the message follows once it has an id.
+      _upload(message);
+      return false;
+    }
+    final sent = _sendFrameFor(message);
+    if (!sent && message.deliveredAt == null) _sendLocal(message);
+    return sent;
+  }
+
+  bool _sendFrameFor(ChatMessage message) {
+    return _sendFrame({
+      'type': 'chat.send',
+      'payload': {
+        'conversation_id': message.conversationId,
+        'client_id': message.clientId,
+        'content': message.content,
+        if (message.replyTo != null) 'reply_to_id': message.replyTo!.id,
+        if (message.signature != null) 'signature': message.signature,
+        if (message.media?.id != null) 'media_id': message.media!.id,
+      },
     });
   }
 
-  bool _trySend(ChatMessage message) => _sendFrame({
-        'type': 'chat.send',
-        'payload': {
-          'conversation_id': message.conversationId,
-          'client_id': message.clientId,
-          'content': message.content,
-          if (message.replyTo != null) 'reply_to_id': message.replyTo!.id,
-        },
+  // --- offline mode: same Wi-Fi --------------------------------------------------
+
+  /// The other person in a 1-to-1 chat.
+  String? _peerOf(String conversationId) => conversation(conversationId)?.otherUser.id;
+
+  bool _sendToPeer(String conversationId, Map<String, dynamic> frame) {
+    final local = _local;
+    final peer = _peerOf(conversationId);
+    if (local == null || peer == null || !local.isConnected(peer)) return false;
+    if (BlockList.instance.isBlocked(peer)) return false;
+    return local.send(peer, frame);
+  }
+
+  void _sendLocal(ChatMessage message) {
+    // Files don't go over the Wi-Fi link yet; they wait for the server.
+    if (message.media != null) return;
+    final json = message.toJson()
+      ..remove('id')
+      ..remove('failed')
+      ..remove('error')
+      ..remove('delivered_at')
+      ..remove('read_at');
+    _sendToPeer(message.conversationId, {
+      'type': 'local.message',
+      'payload': {'message': json},
+    });
+  }
+
+  /// A contact on the same Wi-Fi just connected: give them what is waiting
+  /// for them, and tell them what we have read.
+  void localPeerConnected(String peerId) {
+    for (final m in List.of(_outbox)) {
+      if (m.deliveredAt == null && _peerOf(m.conversationId) == peerId) _sendLocal(m);
+    }
+    final open = _openConversation;
+    if (open != null && _peerOf(open) == peerId) _markRead(open);
+    notifyListeners();
+  }
+
+  /// A frame from a contact over the Wi-Fi link. [peerId] is proven by the
+  /// link's handshake, so anything claiming to be from someone else, or for
+  /// a chat that isn't with them, is ignored.
+  void handleLocal(String peerId, Map<String, dynamic> frame) {
+    if (BlockList.instance.isBlocked(peerId)) return;
+    final payload = (frame['payload'] as Map?)?.cast<String, dynamic>() ?? const {};
+    try {
+      switch (frame['type']) {
+        case 'local.message':
+          _onLocalMessage(peerId, (payload['message'] as Map).cast<String, dynamic>());
+        case 'local.delivered':
+        case 'local.read':
+          final conversationId = payload['conversation_id'] as String;
+          if (_peerOf(conversationId) != peerId) return;
+          final ids = (payload['client_ids'] as List).cast<String>().toSet();
+          final now = DateTime.now();
+          for (final m in _messages[conversationId] ?? const <ChatMessage>[]) {
+            if (m.senderId != myId || !ids.contains(m.clientId)) continue;
+            m.deliveredAt ??= now;
+            if (frame['type'] == 'local.read') m.readAt ??= now;
+          }
+        case 'local.typing':
+          if (_peerOf(payload['conversation_id'] as String) != peerId) return;
+          _onTyping(payload);
+        default:
+          return;
+      }
+    } catch (e) {
+      debugPrint('[ChatStore] bad local frame from $peerId: $e');
+      return;
+    }
+    notifyListeners();
+  }
+
+  void _onLocalMessage(String peerId, Map<String, dynamic> json) {
+    final message = ChatMessage.fromCache({...json, 'id': null, 'failed': false})
+      ..deliveredAt = null
+      ..readAt = null;
+    final conversationId = message.conversationId;
+    if (message.senderId != peerId || _peerOf(conversationId) != peerId) return;
+    final list = _messages[conversationId] ??= [];
+    final isNew = list.every((m) => !(m.senderId == peerId && m.clientId == message.clientId));
+    if (isNew) {
+      list.add(message);
+      list.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    }
+    _sendToPeer(conversationId, {
+      'type': 'local.delivered',
+      'payload': {
+        'conversation_id': conversationId,
+        'client_ids': [message.clientId],
+      },
+    });
+    if (!isNew) return;
+    final chat = conversation(conversationId)!;
+    chat.lastMessage = message;
+    chat.updatedAt = message.createdAt;
+    _typing.remove(conversationId)?.cancel();
+    if (_openConversation == conversationId) {
+      _markRead(conversationId);
+    } else {
+      chat.unreadCount++;
+    }
+    _sortConversations();
+  }
+
+  /// The server's copy of a message we first got over Wi-Fi.
+  ChatMessage? _localCopyOf(ChatMessage fromServer) =>
+      (_messages[fromServer.conversationId] ?? const <ChatMessage>[])
+          .where((m) => m.id == null && m.senderId == fromServer.senderId && m.clientId == fromServer.clientId)
+          .firstOrNull;
+
+  /// Give a Wi-Fi copy its server id. If it was already read here, tell the
+  /// server, so the sender's ticks are right on the server too.
+  void _adoptServerCopy(ChatMessage local, ChatMessage fromServer) {
+    local
+      ..id = fromServer.id
+      ..createdAt = fromServer.createdAt;
+    _seenIds.add(fromServer.id!);
+    if (local.readAt != null && fromServer.readAt == null) {
+      _sendFrame({
+        'type': 'chat.read',
+        'payload': {'conversation_id': local.conversationId, 'up_to_message_id': local.id},
       });
+    }
+  }
 
   // --- server events ---------------------------------------------------------
 
@@ -350,9 +642,11 @@ class ChatStore extends ChangeNotifier {
       local
         ..id = saved.id
         ..createdAt = saved.createdAt
-        ..deliveredAt = saved.deliveredAt
-        ..readAt = saved.readAt
+        // Keep ticks from the Wi-Fi link if the server has none yet.
+        ..deliveredAt = saved.deliveredAt ?? local.deliveredAt
+        ..readAt = saved.readAt ?? local.readAt
         ..failed = false;
+      if (saved.media != null) local.media?.adopt(saved.media!);
       _outbox.remove(local);
     } else if (list.every((m) => m.id != saved.id)) {
       list.add(saved);
@@ -363,7 +657,11 @@ class ChatStore extends ChangeNotifier {
   void _onIncoming(Map<String, dynamic> payload) {
     final message = ChatMessage.fromJson((payload['message'] as Map).cast<String, dynamic>());
     final list = _messages[message.conversationId];
-    final isNew = _seenIds.add(message.id!) && (list == null || list.every((m) => m.id != message.id));
+    final localCopy = _localCopyOf(message);
+    if (localCopy != null) _adoptServerCopy(localCopy, message);
+    final isNew = localCopy == null &&
+        _seenIds.add(message.id!) &&
+        (list == null || list.every((m) => m.id != message.id));
     if (list != null && isNew) {
       list.add(message);
       list.sort((a, b) => a.createdAt.compareTo(b.createdAt));
@@ -382,6 +680,7 @@ class ChatStore extends ChangeNotifier {
       loadConversations(); // a chat we have not seen yet
       return;
     }
+    if (localCopy != null) return; // already shown and counted
     conversation.lastMessage = message;
     conversation.updatedAt = message.createdAt;
     _typing.remove(message.conversationId)?.cancel();
@@ -457,6 +756,24 @@ class ChatStore extends ChangeNotifier {
         }
       }
     }
+    // Messages that came over Wi-Fi have no server id yet: tell the phone.
+    final unreadLocal = [
+      for (final m in list)
+        if (m.senderId != myId && m.id == null && m.readAt == null) m,
+    ];
+    if (unreadLocal.isNotEmpty &&
+        _sendToPeer(conversationId, {
+          'type': 'local.read',
+          'payload': {
+            'conversation_id': conversationId,
+            'client_ids': [for (final m in unreadLocal) m.clientId],
+          },
+        })) {
+      final now = DateTime.now();
+      for (final m in unreadLocal) {
+        m.readAt = now;
+      }
+    }
     conversation(conversationId)?.unreadCount = 0;
   }
 
@@ -465,7 +782,10 @@ class ChatStore extends ChangeNotifier {
     final byId = {for (final m in list) if (m.id != null) m.id!: m};
     for (final fresh in page) {
       final mine = byId[fresh.id];
-      if (mine == null) {
+      final localCopy = mine == null ? _localCopyOf(fresh) : null;
+      if (localCopy != null) {
+        _adoptServerCopy(localCopy, fresh);
+      } else if (mine == null) {
         list.add(fresh);
       } else {
         // The server's ticks are newer than the saved copy.
@@ -473,6 +793,7 @@ class ChatStore extends ChangeNotifier {
           ..deliveredAt = fresh.deliveredAt ?? mine.deliveredAt
           ..readAt = fresh.readAt ?? mine.readAt
           ..replyTo = fresh.replyTo ?? mine.replyTo;
+        if (fresh.media != null) mine.media?.adopt(fresh.media!);
         if (fresh.deleted && !mine.deleted) mine.markDeleted(fresh.deletedAt!);
       }
     }

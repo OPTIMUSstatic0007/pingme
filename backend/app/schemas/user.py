@@ -2,7 +2,9 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator
+
+from app.core.keys import check_public_key
 
 
 def avatar_path(user_id: UUID, updated_at: datetime | None) -> str | None:
@@ -35,8 +37,19 @@ class UserResponse(_Avatar):
     photo_visibility: str = "everyone"
     notify_messages: bool = True
     show_last_seen: bool = True
+    identity_key: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class IdentityKeyUpdate(BaseModel):
+    # Ed25519 public key, base64 (32 bytes).
+    public_key: str
+
+    @field_validator("public_key")
+    @classmethod
+    def key_shape(cls, value: str) -> str:
+        return check_public_key(value)
 
 
 class UserUpdate(BaseModel):
@@ -58,6 +71,8 @@ class PublicUser(_Avatar):
     username: str
     display_name: str | None = None
     about: str | None = None
+    # Public identity key, for checking signatures and security codes.
+    identity_key: str | None = None
     photo_visibility: str = Field(default="everyone", exclude=True)
 
     @computed_field  # type: ignore[prop-decorator]
