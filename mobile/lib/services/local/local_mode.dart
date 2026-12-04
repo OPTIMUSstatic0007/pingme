@@ -81,6 +81,9 @@ class LocalMode extends ChangeNotifier implements LocalChannel {
   /// Called when a contact connects (so waiting messages can go to them).
   void Function(String peerId)? onPeerConnected;
 
+  /// Called when a contact's link closes.
+  void Function(String peerId)? onPeerLost;
+
   bool _enabled = true;
   bool _wanted = false;
   bool _running = false;
@@ -362,6 +365,7 @@ class LocalMode extends ChangeNotifier implements LocalChannel {
     final id = peer.session?.peerId;
     if (id != null && _peers[id] == peer) {
       _peers.remove(id);
+      onPeerLost?.call(id);
       if (notify) notifyListeners();
     }
   }

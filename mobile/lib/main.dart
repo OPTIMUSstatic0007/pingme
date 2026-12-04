@@ -12,6 +12,7 @@ import 'screens/call_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'services/identity/identity.dart';
+import 'services/local/local_call_relay.dart';
 import 'services/local/local_mode.dart';
 import 'services/auth/auth_service.dart';
 import 'services/call/call_controller.dart';
@@ -147,14 +148,35 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     sendFrame: _realtime.sendFrame,
   );
   late final CallController _calls = CallController(
-    send: (to, type, payload) =>
-        _realtime.signaling.send(recipientId: to, type: type, payload: payload),
+    send: (to, type, payload) async {
+      // Offline mode: calls with a contact on the same Wi-Fi.
+      final local = _localCalls;
+      if (local != null && local.routes(to, serverUp: _realtime.isConnected) && local.send(to, type, payload)) return;
+      await _realtime.signaling.send(recipientId: to, type: type, payload: payload);
+    },
     createMedia: widget.createMedia ?? WebRtcCallMedia.new,
-    iceConfiguration: () async =>
-        iceConfigurationFrom(await widget.auth.authorizedGet('/calls/ice-servers') as Map<String, dynamic>),
+    iceConfiguration: () async {
+      // On the same Wi-Fi the phones reach each other directly: no STUN or
+      // TURN servers (which need internet) are wanted.
+      final peer = _calls.peer?.id;
+      final local = _localCalls;
+      if (local != null && peer != null && local.routes(peer, serverUp: _realtime.isConnected)) {
+        return {'iceServers': <Map<String, dynamic>>[]};
+      }
+      return iceConfigurationFrom(await widget.auth.authorizedGet('/calls/ice-servers') as Map<String, dynamic>);
+    },
     onCallUiShouldClose: PushService.endCallUi,
   );
   late final LocalMode? _local = widget.realtime == null ? LocalMode(identity: Identity.instance) : null;
+  late final LocalCallRelay? _localCalls = _local == null
+      ? null
+      : LocalCallRelay(
+          local: _local,
+          myName: () => widget.auth.user?.name ?? 'PingMe',
+          isFree: () => _calls.isFree,
+          ringing: () => const {CallPhase.outgoing, CallPhase.incoming, CallPhase.connecting}.contains(_calls.phase),
+          deliver: _calls.handleMessage,
+        );
   Timer? _offlineTimer;
   bool _foreground = true;
   PushService? _push;
@@ -203,9 +225,23 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     final local = _local;
     if (local == null) return;
     LocalMode.current = local;
+    final localCalls = _localCalls!;
     local
-      ..onFrame = _store.handleLocal
-      ..onPeerConnected = _store.localPeerConnected;
+      ..onFrame = (peer, frame) {
+        if (frame['type'] == 'local.call') {
+          localCalls.handleFrame(peer, (frame['payload'] as Map? ?? const {}).cast<String, dynamic>());
+        } else {
+          _store.handleLocal(peer, frame);
+        }
+      }
+      ..onPeerConnected = _store.localPeerConnected
+      ..onPeerLost = localCalls.peerLost;
+    // A call over Wi-Fi keeps offline mode running until it ends, even if
+    // the server comes back or the app goes to the background.
+    _calls.addListener(() {
+      if (_calls.isFree) localCalls.callEnded();
+    });
+    localCalls.addListener(_updateLocalMode);
     _store.attachLocal(local);
     await local.load();
     _realtime.addListener(_updateLocalMode);
@@ -215,8 +251,13 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
   void _updateLocalMode() {
     final local = _local;
     if (local == null) return;
-    final offline = !_realtime.isConnected && _foreground;
-    if (!offline) {
+    final inLocalCall = _localCalls?.active ?? false;
+    final offline = (!_realtime.isConnected && _foreground) || inLocalCall;
+    if (inLocalCall) {
+      _offlineTimer?.cancel();
+      _offlineTimer = null;
+      local.want(true);
+    } else if (!offline) {
       _offlineTimer?.cancel();
       _offlineTimer = null;
       local.want(false);
@@ -287,6 +328,7 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     _realtime.removeListener(_updateLocalMode);
     _offlineTimer?.cancel();
     if (LocalMode.current == _local) LocalMode.current = null;
+    _localCalls?.dispose();
     _local?.dispose();
     _calls.removeListener(_showCallScreenWhenNeeded);
     _calls.dispose();

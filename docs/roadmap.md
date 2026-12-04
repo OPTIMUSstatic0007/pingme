@@ -20,7 +20,7 @@ _Last updated: 4 Dec 2026 (server on the Moto G34, nightly backups)_
 | Server | Live on our own Moto G34 (Termux + Tailscale Funnel), since 4 Dec 2026 |
 | Nightly encrypted backups (Phase 7) | Done: phone, PC and Google Drive |
 | End-to-end message encryption | Next |
-| Offline mode: chat on the same Wi-Fi / hotspot (Phase 10B) | Done; local calls next |
+| Offline mode: chat and calls on the same Wi-Fi / hotspot (Phase 10B) | Done |
 | Photos and PDFs (Phase 11), nearby mode (Phase 10C to F) | Planned |
 
 ---
@@ -240,7 +240,7 @@ The app gets three ways to deliver a message and picks the best one available: *
 - [x] Discover PingMe phones on the local network with mDNS / NSD (`bonsoir`). The announcement carries a daily-changing tag, not the user id
 - [x] Small local WebSocket server inside the app. Contacts only: handshake signed with the identity keys, then every frame encrypted (X25519 + XSalsa20-Poly1305) and numbered against replay
 - [x] Local messages, delivered / read ticks, typing. Starts by itself when the server can't be reached; switch in settings
-- [ ] Local calls: WebRTC already works on a LAN, only signalling moves to the local socket
+- [x] Local calls: WebRTC already works on a LAN, only signalling moves to the local socket. The phone does the server's jobs (call id, caller name, busy, 45 s missed call); no STUN/TURN servers
 
 **C. Nearby mode, messages** (Bluetooth / BLE / Wi-Fi Direct, about 10–100 m)
 - [ ] Google Nearby Connections (`nearby_connections` plugin, Android only, uses Play Services)
