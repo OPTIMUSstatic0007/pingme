@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from app.models.conversation import Conversation
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.user_repository import UserRepository
+from app.services.membership import is_member
 from app.services.privacy import has_blocked
 
 
@@ -15,6 +16,7 @@ def ordered_pair(user_a: UUID, user_b: UUID) -> tuple[UUID, UUID]:
 
 
 def is_participant(conversation: Conversation, user_id: UUID) -> bool:
+    """Direct chats only; use membership.is_member for any conversation."""
     return user_id in (conversation.participant_1_id, conversation.participant_2_id)
 
 
@@ -62,7 +64,7 @@ class ConversationService:
         if not conversation:
             raise LookupError("Conversation not found")
 
-        if not is_participant(conversation, user_id):
+        if not await is_member(self.conversation_repository.db, conversation, user_id):
             raise PermissionError("Not a participant in this conversation")
 
         return conversation

@@ -14,6 +14,7 @@ from app.repositories.message_repository import MessageRepository
 from app.schemas.message import MessageCreate, MessageResponse
 from app.services import chat_service
 from app.services.chat_service import ChatError
+from app.services.membership import other_person
 from app.services.message_service import MessageService
 from app.services.privacy import receipts_between
 
@@ -86,12 +87,9 @@ async def get_messages(
 
     rows = [MessageResponse.model_validate(m) for m in messages]
     conversation = await db.get(Conversation, conversation_id)
-    if rows and conversation is not None:
-        other = (
-            conversation.participant_2_id
-            if conversation.participant_1_id == current_user.id
-            else conversation.participant_1_id
-        )
+    # Groups always show read ticks; direct chats respect both people's setting.
+    if rows and conversation is not None and not conversation.is_group:
+        other = other_person(conversation, current_user.id)
         if not await receipts_between(db, current_user.id, other):
             rows = [
                 r.model_copy(update={"read_at": None, "is_read": False})
