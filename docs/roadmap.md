@@ -22,7 +22,7 @@ _Last updated: 4 Dec 2026 (server on the Moto G34, nightly backups)_
 | End-to-end message encryption | Next |
 | Offline mode: chat and calls on the same Wi-Fi / hotspot (Phase 10B) | Done |
 | Photos and PDFs (Phase 11) | Done |
-| Nearby mode (Phase 10C to F) | Planned |
+| Nearby mode (Phase 10C to F) | C built, needs a two-phone test; D to F planned |
 
 ---
 
@@ -244,9 +244,11 @@ The app gets three ways to deliver a message and picks the best one available: *
 - [x] Local calls: WebRTC already works on a LAN, only signalling moves to the local socket. The phone does the server's jobs (call id, caller name, busy, 45 s missed call); no STUN/TURN servers
 
 **C. Nearby mode, messages** (Bluetooth / BLE / Wi-Fi Direct, about 10–100 m)
-- [ ] Google Nearby Connections (`nearby_connections` plugin, Android only, uses Play Services)
-- [ ] Only pinned contacts can connect; payloads signed and encrypted
-- [ ] Messages, ticks, typing; queue while out of range
+- [x] Google Nearby Connections (`nearby_connections` plugin, Android only, uses Play Services), P2P_CLUSTER
+- [x] Phones announce a daily tag, never the user id; only pinned contacts can connect, and the same signed, encrypted handshake as the Wi-Fi link proves who is on the other end
+- [x] Messages, ticks, typing over the same frames as the Wi-Fi link; a contact on both gets the Wi-Fi link. Text only (32 KB per payload); photos and PDFs wait for the server
+- [x] Starts with the Wi-Fi link (server unreachable, app open). Android's permission dialog only appears on a tap (banner or settings), never by itself
+- [ ] Two-phone test (Moto G34 + Poco F1)
 
 **D. Nearby mode, calls**
 - [ ] Upgrade the link to Wi-Fi Direct and run WebRTC over it

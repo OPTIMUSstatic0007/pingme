@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/auth/auth_service.dart';
 import '../services/blocks.dart';
 import '../services/local/local_mode.dart';
+import '../services/local/nearby_mode.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -154,6 +155,23 @@ class SettingsSections extends StatelessWidget {
                     onChanged: local.setEnabled,
                   ),
                 ),
+                if (NearbyMode.current case final nearby?)
+                  ListenableBuilder(
+                    listenable: nearby,
+                    builder: (context, _) => SwitchListTile(
+                      secondary: const Icon(Icons.bluetooth_rounded),
+                      title: const Text('Chat with people nearby'),
+                      subtitle: Text(
+                        nearby.needsPermission && nearby.enabled
+                            ? 'PingMe needs the Nearby devices and location permissions for this (Android asks for '
+                                'location for Bluetooth; PingMe never reads it). Turn it off and on to ask again.'
+                            : 'With no internet and no shared Wi-Fi, message contacts within about 100 m over '
+                                'Bluetooth. Text only; calls need the same Wi-Fi.',
+                      ),
+                      value: nearby.enabled,
+                      onChanged: nearby.setEnabled,
+                    ),
+                  ),
               ]),
             ],
             const SectionLabel('Account'),
