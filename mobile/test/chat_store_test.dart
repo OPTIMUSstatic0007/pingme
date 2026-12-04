@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pingme/services/auth/auth_service.dart';
+import 'no_group_api.dart';
 import 'package:pingme/services/chat/chat_api.dart';
 import 'package:pingme/services/chat/chat_models.dart';
 import 'package:pingme/services/chat/chat_store.dart';
@@ -11,7 +12,7 @@ const me = 'me-id';
 const bob = 'bob-id';
 const conv = 'conv-1';
 
-class FakeChatApi implements ChatApi {
+class FakeChatApi with NoGroupApi implements ChatApi {
   @override
   Future<MediaInfo> uploadMedia(String conversationId, Uint8List bytes, {String? name}) =>
       throw UnimplementedError();

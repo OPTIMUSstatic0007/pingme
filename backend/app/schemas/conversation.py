@@ -13,8 +13,10 @@ class ConversationCreate(BaseModel):
 
 class ConversationResponse(BaseModel):
     id: UUID
-    participant_1_id: UUID
-    participant_2_id: UUID
+    kind: str = "direct"
+    participant_1_id: UUID | None = None
+    participant_2_id: UUID | None = None
+    title: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -24,6 +26,8 @@ class ConversationResponse(BaseModel):
 class ConversationSummary(ConversationResponse):
     """One row of the chat list."""
 
-    other_user: PublicUser
+    other_user: PublicUser | None = None  # direct chats
+    member_count: int | None = None  # groups
+    my_role: str | None = None  # groups: "admin" or "member"
     last_message: MessageResponse | None = None
     unread_count: int = 0

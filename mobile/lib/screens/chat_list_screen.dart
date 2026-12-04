@@ -12,6 +12,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'add_nearby_screen.dart';
 import 'chat_screen.dart';
+import 'group_screens.dart';
 import 'qr_screens.dart';
 import 'widgets/connection_banner.dart';
 import 'widgets/time_label.dart';
@@ -71,6 +72,13 @@ class _ChatListScreenState extends State<ChatListScreen> {
     }
   }
 
+  Future<void> _newGroup() async {
+    final id = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => GroupPeopleScreen.create(store: store)),
+    );
+    if (id != null && mounted) _openChat(id);
+  }
+
   /// A scanned QR code carries the person's key: if it matches the key the
   /// server gave us, they're verified (same as comparing security codes).
   Future<void> _verifyFromCode(ContactCode code) async {
@@ -113,7 +121,8 @@ class _ChatListScreenState extends State<ChatListScreen> {
   bool _matches(ConversationSummary chat) {
     if (_query.isEmpty) return true;
     final q = _query.toLowerCase();
-    return chat.title.toLowerCase().contains(q) || chat.otherUser.username.toLowerCase().contains(q);
+    return chat.title.toLowerCase().contains(q) ||
+        (chat.otherUser?.username.toLowerCase().contains(q) ?? false);
   }
 
   @override
@@ -123,6 +132,14 @@ class _ChatListScreenState extends State<ChatListScreen> {
       appBar: AppBar(
         toolbarHeight: 64,
         title: Text('Chats', style: theme.textTheme.headlineMedium),
+        actions: [
+          IconButton(
+            tooltip: 'New group',
+            icon: const Icon(Icons.group_add_outlined),
+            onPressed: _newGroup,
+          ),
+          const SizedBox(width: Space.xs),
+        ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _newChat,
@@ -211,6 +228,9 @@ class _ChatListScreenState extends State<ChatListScreen> {
                               itemBuilder: (context, i) => _ChatTile(
                                 chat: chats[i],
                                 myId: store.myId,
+                                senderName: chats[i].isGroup
+                                    ? (id) => store.senderName(chats[i].id, id)
+                                    : null,
                                 typing: store.isTyping(chats[i].id),
                                 onTap: () => _openChat(chats[i].id),
                               ),
@@ -229,12 +249,16 @@ class _ChatTile extends StatelessWidget {
   const _ChatTile({
     required this.chat,
     required this.myId,
+    this.senderName,
     required this.typing,
     required this.onTap,
   });
 
   final ConversationSummary chat;
   final String myId;
+
+  /// Groups: the name for a sender id, shown before the last message.
+  final String Function(String userId)? senderName;
   final bool typing;
   final VoidCallback onTap;
 
@@ -250,7 +274,9 @@ class _ChatTile extends StatelessWidget {
             ? 'Say hi 👋'
             : last.deleted
                 ? (mine ? 'You deleted this message' : 'This message was deleted')
-                : last.preview;
+                : senderName == null
+                    ? last.preview
+                    : '${mine ? 'You' : senderName!(last.senderId)}: ${last.preview}';
     final unread = chat.unreadCount > 0;
 
     return InkWell(
@@ -259,7 +285,10 @@ class _ChatTile extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: 10),
         child: Row(
           children: [
-            Avatar(name: chat.title, size: 52, imageUrl: chat.otherUser.avatarUrl),
+            if (chat.isGroup)
+              const GroupAvatar(size: 52)
+            else
+              Avatar(name: chat.title, size: 52, imageUrl: chat.otherUser?.avatarUrl),
             const SizedBox(width: 14),
             Expanded(
               child: Column(

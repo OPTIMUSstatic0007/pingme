@@ -32,7 +32,7 @@ from app.core.config import settings
 from app.core.rate_limit import limiter
 from app.core.time import utcnow
 from app.database.session import AsyncSessionLocal
-from app.models.conversation import Conversation
+from app.models.conversation import Conversation, ConversationMember
 from app.models.media import MediaFile
 from app.models.message import Message, MessageHide
 from app.models.user import User
@@ -40,6 +40,7 @@ from app.schemas.message import MAX_MESSAGE_LENGTH, MessageResponse
 from app.services import media_service
 from app.services.push_service import get_push_sender
 from app.websocket.connection_manager import manager
+from app.services.membership import conversations_of, is_member, member_ids
 from app.services.privacy import blocked_either_way, has_blocked, receipts_between
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,7 @@ def message_json(message: Message) -> dict:
 
 
 def _other(conversation: Conversation, user_id: UUID) -> UUID:
+    """The other person in a direct chat."""
     if conversation.participant_1_id == user_id:
         return conversation.participant_2_id
     return conversation.participant_1_id
@@ -68,13 +70,15 @@ def _other(conversation: Conversation, user_id: UUID) -> UUID:
 
 async def _conversation_for(db, conversation_id: UUID, user_id: UUID) -> Conversation:
     conversation = await db.get(Conversation, conversation_id)
-    if conversation is None or user_id not in (
-        conversation.participant_1_id,
-        conversation.participant_2_id,
-    ):
+    if conversation is None or not await is_member(db, conversation, user_id):
         # Same answer for "missing" and "not yours".
         raise ChatError("Conversation not found", status=404)
     return conversation
+
+
+async def _others(db, conversation: Conversation, user_id: UUID) -> list[UUID]:
+    """Everyone in the conversation except this user."""
+    return [m for m in await member_ids(db, conversation) if m != user_id]
 
 
 def validate_content(content: str | None, with_media: bool = False) -> str:
@@ -106,14 +110,25 @@ async def send_message(
 
     async with AsyncSessionLocal() as db:
         conversation = await _conversation_for(db, conversation_id, sender)
-        recipient = _other(conversation, sender)
+        recipients = await _others(db, conversation, sender)
+        group_title = conversation.title if conversation.is_group else None
 
-        if await has_blocked(db, sender, recipient):
-            raise ChatError("You blocked this person. Unblock them to send messages.", status=403)
-        if await has_blocked(db, recipient, sender):
-            raise ChatError("Message not delivered", status=403)
-        recipient_user = await db.get(User, recipient)
-        wants_push = recipient_user is not None and recipient_user.notify_messages
+        if not conversation.is_group:
+            # Blocking applies to direct chats; in a group you can leave instead.
+            recipient = recipients[0]
+            if await has_blocked(db, sender, recipient):
+                raise ChatError(
+                    "You blocked this person. Unblock them to send messages.", status=403
+                )
+            if await has_blocked(db, recipient, sender):
+                raise ChatError("Message not delivered", status=403)
+        wants_push = set(
+            (
+                await db.scalars(
+                    select(User.id).where(User.id.in_(recipients), User.notify_messages.is_(True))
+                )
+            ).all()
+        )
 
         if client_id is not None:
             existing = await db.scalar(
@@ -168,12 +183,19 @@ async def send_message(
 
     payload = message_json(message)
     event = {"from": str(sender), "type": "chat.message", "payload": {"message": payload}}
-    if not await manager.send_json(str(recipient), event) and wants_push:
-        await _push_new_message(recipient, sender, sender_name, message)
+    for recipient in recipients:
+        if not await manager.send_json(str(recipient), event) and recipient in wants_push:
+            await _push_new_message(recipient, sender, sender_name, message, group_title)
     return message
 
 
-async def _push_new_message(recipient: UUID, sender: UUID, sender_name: str, message: Message):
+async def _push_new_message(
+    recipient: UUID,
+    sender: UUID,
+    sender_name: str,
+    message: Message,
+    group_title: str | None = None,
+):
     try:
         await get_push_sender().send_to_user(
             recipient,
@@ -184,7 +206,14 @@ async def _push_new_message(recipient: UUID, sender: UUID, sender_name: str, mes
                 "sender_id": str(sender),
             },
             # The message text is never sent through Google.
-            notification={"title": "PingMe", "body": f"New message from {sender_name}"},
+            notification={
+                "title": "PingMe",
+                "body": (
+                    f"New message in {group_title}"
+                    if group_title
+                    else f"New message from {sender_name}"
+                ),
+            },
             ttl_seconds=7 * 24 * 60 * 60,
             collapse_key=str(message.conversation_id),
         )
@@ -197,6 +226,7 @@ async def mark_delivered(user: UUID, message_ids: Sequence[UUID]) -> None:
     if not message_ids:
         return
     async with AsyncSessionLocal() as db:
+        await _advance_group_watermarks(db, user, list(message_ids)[:MAX_ACK_IDS], read=False)
         rows = (
             await db.execute(
                 update(Message)
@@ -204,13 +234,9 @@ async def mark_delivered(user: UUID, message_ids: Sequence[UUID]) -> None:
                     Message.id.in_(list(message_ids)[:MAX_ACK_IDS]),
                     Message.sender_id != user,
                     Message.delivered_at.is_(None),
-                    Message.conversation_id.in_(
-                        select(Conversation.id).where(
-                            (Conversation.participant_1_id == user)
-                            | (Conversation.participant_2_id == user)
-                        )
-                    ),
+                    Message.conversation_id.in_(select(Conversation.id).where(conversations_of(user))),
                 )
+                # In a group: delivered to at least one member (two grey ticks).
                 .values(delivered_at=utcnow())
                 .returning(Message.id, Message.sender_id, Message.conversation_id)
             )
@@ -218,6 +244,9 @@ async def mark_delivered(user: UUID, message_ids: Sequence[UUID]) -> None:
         await db.commit()
 
     by_sender: dict[tuple[UUID, UUID], list[str]] = {}
+    # RETURNING has no order; keep the order the phone sent.
+    position = {str(m): i for i, m in enumerate(message_ids)}
+    rows = sorted(rows, key=lambda r: position.get(str(r[0]), 0))
     for message_id, sender_id, conversation_id in rows:
         by_sender.setdefault((sender_id, conversation_id), []).append(str(message_id))
     for (sender_id, conversation_id), ids in by_sender.items():
@@ -238,6 +267,8 @@ async def mark_read(user: UUID, conversation_id: UUID, up_to_message_id: UUID) -
         up_to = await db.get(Message, up_to_message_id)
         if up_to is None or up_to.conversation_id != conversation_id:
             raise ChatError("Message not found", status=404)
+        if conversation.is_group:
+            return await _mark_group_read(db, user, conversation, up_to)
 
         now = utcnow()
         updated = (
@@ -283,16 +314,18 @@ async def mark_read(user: UUID, conversation_id: UUID, up_to_message_id: UUID) -
 async def relay_typing(user: UUID, conversation_id: UUID, typing: bool) -> None:
     async with AsyncSessionLocal() as db:
         conversation = await _conversation_for(db, conversation_id, user)
-        if await blocked_either_way(db, user, _other(conversation, user)):
+        others = await _others(db, conversation, user)
+        if not conversation.is_group and await blocked_either_way(db, user, others[0]):
             return
-    await manager.send_json(
-        str(_other(conversation, user)),
-        {
-            "from": str(user),
-            "type": "chat.typing",
-            "payload": {"conversation_id": str(conversation_id), "typing": bool(typing)},
-        },
-    )
+    for other in others:
+        await manager.send_json(
+            str(other),
+            {
+                "from": str(user),
+                "type": "chat.typing",
+                "payload": {"conversation_id": str(conversation_id), "typing": bool(typing)},
+            },
+        )
 
 
 async def delete_message(user: UUID, message_id: UUID, for_everyone: bool) -> None:
@@ -329,7 +362,7 @@ async def delete_message(user: UUID, message_id: UUID, for_everyone: bool) -> No
             media_service.remove_file(message.media)
             message.media = None
         await db.commit()
-        recipient = _other(conversation, user)
+        recipients = await _others(db, conversation, user)
         event = {
             "from": str(user),
             "type": "chat.deleted",
@@ -339,7 +372,10 @@ async def delete_message(user: UUID, message_id: UUID, for_everyone: bool) -> No
                 "deleted_at": message.deleted_at.isoformat(),
             },
         }
-        if await manager.send_json(str(recipient), event):
+        told = [await manager.send_json(str(r), event) for r in recipients]
+        # Groups: members who were offline see it when they next open the chat
+        # (the history has deleted_at), so this isn't retried per member.
+        if all(told) or conversation.is_group:
             message.deletion_notified = True
             await db.commit()
 
@@ -352,8 +388,7 @@ async def _deliver_pending_deletions(user: UUID) -> None:
                 select(Message)
                 .join(Conversation, Conversation.id == Message.conversation_id)
                 .where(
-                    (Conversation.participant_1_id == user)
-                    | (Conversation.participant_2_id == user),
+                    conversations_of(user),
                     Message.sender_id != user,
                     Message.deleted_at.is_not(None),
                     Message.deletion_notified.is_(False),
@@ -403,6 +438,7 @@ async def deliver_pending(user: UUID) -> int:
                 .limit(PENDING_BATCH)
             )
         ).all()
+        messages = list(messages) + await _pending_group_messages(db, user)
 
     for message in messages:
         await manager.send_json(
@@ -415,6 +451,110 @@ async def deliver_pending(user: UUID) -> int:
         )
     await _deliver_pending_deletions(user)
     return len(messages)
+
+
+async def _pending_group_messages(db, user: UUID) -> list[Message]:
+    """Group messages sent since this member's phone last confirmed delivery."""
+    rows = (
+        await db.scalars(select(ConversationMember).where(ConversationMember.user_id == user))
+    ).all()
+    pending: list[Message] = []
+    for row in rows:
+        since = max(filter(None, [row.joined_at, row.delivered_up_to]))
+        pending += (
+            await db.scalars(
+                select(Message)
+                .where(
+                    Message.conversation_id == row.conversation_id,
+                    Message.sender_id != user,
+                    Message.created_at > since,
+                )
+                .order_by(Message.created_at)
+                .limit(PENDING_BATCH)
+            )
+        ).all()
+    return pending
+
+
+async def _advance_group_watermarks(db, user: UUID, message_ids: list[UUID], read: bool) -> None:
+    """Move this member's delivered (and read) marks forward in their groups."""
+    latest = (
+        await db.execute(
+            select(Message.conversation_id, func.max(Message.created_at))
+            .join(
+                ConversationMember,
+                (ConversationMember.conversation_id == Message.conversation_id)
+                & (ConversationMember.user_id == user),
+            )
+            .where(Message.id.in_(message_ids), Message.sender_id != user)
+            .group_by(Message.conversation_id)
+        )
+    ).all()
+    for conversation_id, created_at in latest:
+        row = await db.get(ConversationMember, (conversation_id, user))
+        if row.delivered_up_to is None or row.delivered_up_to < created_at:
+            row.delivered_up_to = created_at
+        if read and (row.read_up_to is None or row.read_up_to < created_at):
+            row.read_up_to = created_at
+    await db.commit()
+
+
+async def _mark_group_read(db, user: UUID, conversation: Conversation, up_to: Message):
+    """Group read ticks: a message is read once every member who was there
+    when it was sent (other than its sender) has read up to it."""
+    row = await db.get(ConversationMember, (conversation.id, user))
+    if row.read_up_to is not None and row.read_up_to >= up_to.created_at:
+        return None  # nothing new
+    row.read_up_to = up_to.created_at
+    if row.delivered_up_to is None or row.delivered_up_to < up_to.created_at:
+        row.delivered_up_to = up_to.created_at
+    await db.flush()
+
+    everyone = (
+        await db.scalars(
+            select(ConversationMember).where(ConversationMember.conversation_id == conversation.id)
+        )
+    ).all()
+    candidates = (
+        await db.scalars(
+            select(Message)
+            .where(
+                Message.conversation_id == conversation.id,
+                Message.read_at.is_(None),
+                Message.created_at <= up_to.created_at,
+            )
+            .order_by(Message.created_at)
+        )
+    ).all()
+    now = utcnow()
+    newest_read_by_sender: dict[UUID, Message] = {}
+    for message in candidates:
+        readers = [
+            m
+            for m in everyone
+            if m.user_id != message.sender_id and m.joined_at <= message.created_at
+        ]
+        if all(m.read_up_to is not None and m.read_up_to >= message.created_at for m in readers):
+            message.read_at = now
+            message.is_read = True
+            message.delivered_at = message.delivered_at or now
+            newest_read_by_sender[message.sender_id] = message
+    await db.commit()
+
+    for sender, message in newest_read_by_sender.items():
+        await manager.send_json(
+            str(sender),
+            {
+                "from": "server",
+                "type": "chat.read",
+                "payload": {
+                    "conversation_id": str(conversation.id),
+                    "up_to_message_id": str(message.id),
+                    "read_at": now.isoformat(),
+                },
+            },
+        )
+    return now
 
 
 def over_send_limit(user: UUID) -> bool:
