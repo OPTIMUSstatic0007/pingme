@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -45,6 +47,33 @@ abstract class CallMedia {
   Future<void> close();
 }
 
+/// Video ceiling while the call goes through a TURN relay. The free relay
+/// allowances are counted in megabytes, and 300 kbps is still a clear
+/// picture on a phone screen. Voice is tiny and isn't touched.
+const relayedVideoBitrate = 300000;
+
+/// Whether the connection WebRTC picked runs through a TURN relay, on either
+/// side, from `getStats()` reports.
+bool usesRelay(List<StatsReport> reports) {
+  final byId = {for (final r in reports) r.id: r};
+  StatsReport? pair;
+  // The transport report names the pair in use (newer WebRTC)...
+  for (final r in reports) {
+    final id = r.type == 'transport' ? r.values['selectedCandidatePairId'] : null;
+    if (id != null && byId[id] != null) pair = byId[id];
+  }
+  // ...otherwise the nominated, working pair.
+  pair ??= reports
+      .where((r) =>
+          r.type == 'candidate-pair' &&
+          r.values['state'] == 'succeeded' &&
+          (r.values['nominated'] == true || r.values['selected'] == true))
+      .firstOrNull;
+  if (pair == null) return false;
+  bool relay(Object? candidateId) => byId[candidateId]?.values['candidateType'] == 'relay';
+  return relay(pair.values['localCandidateId']) || relay(pair.values['remoteCandidateId']);
+}
+
 class WebRtcCallMedia implements CallMedia {
   WebRtcCallMedia({WebRTCService? webrtc}) : _webrtc = webrtc ?? WebRTCService();
 
@@ -65,6 +94,8 @@ class WebRtcCallMedia implements CallMedia {
   VideoQuality _quality = VideoQuality.p720;
   bool _front = true;
   bool _speakerForced = false;
+  bool _relayed = false;
+  Timer? _relayCheck;
 
   @override
   MediaStream? get localVideo => _camera;
@@ -100,6 +131,9 @@ class WebRtcCallMedia implements CallMedia {
     _webrtc.onPeerConnectionState = (RTCPeerConnectionState state) {
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         onConnected?.call();
+        // The path can change mid-call (Wi-Fi to mobile data), so keep checking.
+        _checkRelay();
+        _relayCheck ??= Timer.periodic(const Duration(seconds: 10), (_) => _checkRelay());
       } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
         onFailed?.call();
       }
@@ -213,18 +247,35 @@ class WebRtcCallMedia implements CallMedia {
     await camera.dispose();
   }
 
-  /// Keep the video within the chosen quality's data budget.
+  Future<void> _checkRelay() async {
+    final pc = _webrtc.peerConnection;
+    if (pc == null) return;
+    try {
+      final relayed = usesRelay(await pc.getStats());
+      if (relayed == _relayed) return;
+      _relayed = relayed;
+      debugPrint('[CallMedia] ${relayed ? 'going through a TURN relay: video capped' : 'direct connection'}');
+      await _capBitrate();
+    } catch (e) {
+      debugPrint('[CallMedia] could not read call stats: $e');
+    }
+  }
+
+  /// Keep the video within the chosen quality's data budget, and lower still
+  /// while relayed.
   Future<void> _capBitrate() async {
     final sender = _videoSender;
     if (sender == null) return;
+    final maxBitrate =
+        _relayed && _quality.maxBitrate > relayedVideoBitrate ? relayedVideoBitrate : _quality.maxBitrate;
     try {
       final params = sender.parameters;
       final encodings = params.encodings;
       if (encodings == null || encodings.isEmpty) {
-        params.encodings = [RTCRtpEncoding(maxBitrate: _quality.maxBitrate, maxFramerate: 30)];
+        params.encodings = [RTCRtpEncoding(maxBitrate: maxBitrate, maxFramerate: 30)];
       } else {
         for (final e in encodings) {
-          e.maxBitrate = _quality.maxBitrate;
+          e.maxBitrate = maxBitrate;
           e.maxFramerate = 30;
         }
       }
@@ -249,6 +300,9 @@ class WebRtcCallMedia implements CallMedia {
 
   @override
   Future<void> close() async {
+    _relayCheck?.cancel();
+    _relayCheck = null;
+    _relayed = false;
     await _stopCamera();
     _remote = null;
     await _webrtc.endCall();
