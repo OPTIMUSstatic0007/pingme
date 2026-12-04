@@ -11,7 +11,14 @@ from app.core.time import utcnow
 from app.models.block import Block
 from app.models.user import User, UserAvatar
 from app.repositories.user_repository import UserRepository
-from app.schemas.user import DeleteAccount, Presence, PublicUser, UserResponse, UserUpdate
+from app.schemas.user import (
+    DeleteAccount,
+    IdentityKeyUpdate,
+    Presence,
+    PublicUser,
+    UserResponse,
+    UserUpdate,
+)
 from app.services.presence import presence_of
 from app.services.privacy import has_blocked
 from app.websocket.connection_manager import manager
@@ -148,6 +155,27 @@ async def remove_avatar(
         await db.delete(avatar)
     current_user.avatar_updated_at = None
     return await UserRepository(db).save(current_user)
+
+
+@router.put(
+    "/me/identity-key",
+    response_model=UserResponse,
+    dependencies=[Depends(limit_by_user("identity_key", limit=10, window_seconds=3600))],
+)
+async def set_identity_key(
+    request: IdentityKeyUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Publish the public half of this phone's identity key. A new key (new
+    phone or reinstall) replaces the old one; your contacts see that their
+    security code with you changed."""
+    if current_user.identity_key != request.public_key:
+        current_user.identity_key = request.public_key
+        current_user.identity_key_updated_at = utcnow()
+        await db.commit()
+        await db.refresh(current_user)
+    return current_user
 
 
 @router.get("/{user_id}/avatar")

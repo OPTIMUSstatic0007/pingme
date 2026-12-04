@@ -3,6 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.keys import check_signature
+
 MAX_MESSAGE_LENGTH = 4000
 
 
@@ -14,6 +16,13 @@ class MessageCreate(BaseModel):
     client_id: str | None = Field(default=None, min_length=1, max_length=64)
     # Answer to this message (same conversation).
     reply_to_id: UUID | None = None
+    # Sender's Ed25519 signature over the message (base64, 64 bytes).
+    signature: str | None = None
+
+    @field_validator("signature")
+    @classmethod
+    def signature_shape(cls, value: str | None) -> str | None:
+        return check_signature(value)
 
     @field_validator("content")
     @classmethod
@@ -55,5 +64,6 @@ class MessageResponse(BaseModel):
     reply_to: ReplyPreview | None = None
     # Deleted for everyone: content is empty.
     deleted_at: datetime | None = None
+    signature: str | None = None
 
     model_config = ConfigDict(from_attributes=True)

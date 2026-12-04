@@ -7,6 +7,8 @@ import '../ui/avatar_images.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import '../services/blocks.dart';
+import '../services/identity/identity.dart';
+import 'security_code_screen.dart';
 
 /// Someone else's profile: photo, name, username, about, and quick actions.
 class ProfileScreen extends StatelessWidget {
@@ -148,6 +150,28 @@ class ProfileScreen extends StatelessWidget {
               ),
               subtitle: const Text('About'),
             ),
+          ),
+          const SizedBox(height: Space.md),
+          ListenableBuilder(
+            listenable: Identity.instance,
+            builder: (context, _) {
+              final verified = Identity.instance.isVerified(user.id);
+              return Card(
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  leading: Icon(
+                    verified ? Icons.verified_user_rounded : Icons.lock_outline_rounded,
+                    color: verified ? scheme.primary : scheme.onSurfaceVariant,
+                  ),
+                  title: const Text('Security code'),
+                  subtitle: Text(verified ? 'Verified' : 'Messages are signed. Tap to compare codes.'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => SecurityCodeScreen(user: user)),
+                  ),
+                ),
+              );
+            },
           ),
           const SizedBox(height: Space.xl),
           ListenableBuilder(

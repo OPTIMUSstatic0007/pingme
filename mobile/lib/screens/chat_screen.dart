@@ -14,6 +14,9 @@ import 'widgets/time_label.dart';
 import 'profile_screen.dart';
 import '../services/blocks.dart';
 import '../services/api/api_client.dart';
+import '../services/auth/auth_service.dart';
+import '../services/identity/identity.dart';
+import 'security_code_screen.dart';
 
 /// One conversation: grouped bubbles with day headers, ticks, typing,
 /// older messages on scroll, swipe to reply, delete, online / last seen.
@@ -369,6 +372,7 @@ class _ChatScreenState extends State<ChatScreen> {
           body: Column(
             children: [
               ConnectionBanner(realtime: widget.realtime, pending: _store.pendingCount),
+              if (chat != null) _KeyChangedBanner(user: chat.otherUser),
               Expanded(
                 child: messages.isEmpty
                     ? Center(
@@ -667,6 +671,19 @@ class _Bubble extends StatelessWidget {
                       const SizedBox(width: 4),
                       _Ticks(status: message.status, color: foreground.withValues(alpha: 0.8)),
                     ],
+                    if (!mine && Identity.instance.check(message) == SignatureCheck.invalid) ...[
+                      const SizedBox(width: 4),
+                      Tooltip(
+                        message: "Couldn't confirm who sent this",
+                        child: Icon(
+                          Icons.gpp_maybe_rounded,
+                          key: const ValueKey('unverified-sender'),
+                          size: 14,
+                          color: scheme.error,
+                          semanticLabel: "Couldn't confirm who sent this",
+                        ),
+                      ),
+                    ],
                   ],
                 ),
                 if (failed)
@@ -813,6 +830,55 @@ class _SwipeToReplyState extends State<_SwipeToReply> with SingleTickerProviderS
           Transform.translate(offset: Offset(_dx, 0), child: widget.child),
         ],
       ),
+    );
+  }
+}
+
+/// Shown at the top of a chat when the other person's key changed (new
+/// phone or reinstall), like WhatsApp's "security code changed".
+class _KeyChangedBanner extends StatelessWidget {
+  const _KeyChangedBanner({required this.user});
+
+  final PingMeUser user;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Identity.instance,
+      builder: (context, _) {
+        if (!Identity.instance.keyChanged(user.id)) return const SizedBox.shrink();
+        final scheme = Theme.of(context).colorScheme;
+        return Material(
+          color: scheme.secondaryContainer,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.xs, Space.sm),
+            child: Row(
+              children: [
+                Icon(Icons.shield_outlined, size: 20, color: scheme.onSecondaryContainer),
+                const SizedBox(width: Space.md),
+                Expanded(
+                  child: Text(
+                    "${user.name}'s security code changed. This happens when they reinstall PingMe or use a new phone.",
+                    style: TextStyle(color: scheme.onSecondaryContainer, fontSize: 13),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => SecurityCodeScreen(user: user)),
+                  ),
+                  child: const Text('View'),
+                ),
+                IconButton(
+                  tooltip: 'Dismiss',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.close_rounded, size: 18, color: scheme.onSecondaryContainer),
+                  onPressed: () => Identity.instance.dismissKeyChange(user.id),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

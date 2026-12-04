@@ -60,6 +60,7 @@ class ChatMessage {
     this.readAt,
     this.replyTo,
     this.deletedAt,
+    this.signature,
     this.failed = false,
     this.error,
   });
@@ -75,6 +76,7 @@ class ChatMessage {
         readAt: _date(json['read_at']),
         replyTo: _reply(json['reply_to']),
         deletedAt: _date(json['deleted_at']),
+        signature: json['signature'] as String?,
       );
 
   /// Server id; null while the message is still waiting to be sent.
@@ -93,6 +95,9 @@ class ChatMessage {
 
   /// Set when the sender deleted it for everyone.
   DateTime? deletedAt;
+
+  /// Sender's signature (base64), made on their phone; null from older apps.
+  String? signature;
   bool failed;
   String? error;
 
@@ -109,6 +114,7 @@ class ChatMessage {
         'read_at': readAt?.toUtc().toIso8601String(),
         if (replyTo != null) 'reply_to': replyTo!.toJson(),
         if (deletedAt != null) 'deleted_at': deletedAt!.toUtc().toIso8601String(),
+        if (signature != null) 'signature': signature,
         if (failed) 'failed': true,
         if (error != null) 'error': error,
       };
@@ -126,6 +132,7 @@ class ChatMessage {
         readAt: _date(json['read_at']),
         replyTo: _reply(json['reply_to']),
         deletedAt: _date(json['deleted_at']),
+        signature: json['signature'] as String?,
         failed: json['failed'] == true,
         error: json['error'] as String?,
       );
@@ -137,6 +144,7 @@ class ChatMessage {
     deletedAt = at;
     content = '';
     replyTo = null;
+    signature = null;
   }
 
   MessageStatus get status {

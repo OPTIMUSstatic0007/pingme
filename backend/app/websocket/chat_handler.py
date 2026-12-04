@@ -2,7 +2,7 @@
 
 Client frames:
     {"type": "chat.send",      "payload": {"conversation_id", "client_id", "content",
-                                           "reply_to_id"?}}
+                                           "reply_to_id"?, "signature"?}}
     {"type": "chat.delivered", "payload": {"message_ids": [...]}}
     {"type": "chat.read",      "payload": {"conversation_id", "up_to_message_id"}}
     {"type": "chat.typing",    "payload": {"conversation_id", "typing": true|false}}
@@ -96,6 +96,7 @@ async def _send(user: UUID, user_id: str, payload: dict) -> None:
         payload.get("content"),
         client_id,
         _uuid(payload["reply_to_id"]) if payload.get("reply_to_id") else None,
+        payload.get("signature"),
     )
     await manager.send_json(
         user_id,

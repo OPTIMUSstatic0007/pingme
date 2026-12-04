@@ -7,6 +7,7 @@ import 'chat_api.dart';
 import 'chat_cache.dart';
 import 'chat_models.dart';
 import '../../ui/people.dart';
+import '../identity/identity.dart';
 
 /// Chat state for the signed-in user: chat list, messages, ticks, typing and
 /// the outbox of messages not yet confirmed by the server.
@@ -84,6 +85,7 @@ class ChatStore extends ChangeNotifier {
       _conversations = List.of(snapshot.conversations);
       _sortConversations();
       People.instance.addAll(_conversations.map((c) => c.otherUser));
+      Identity.instance.contactsSeen(_conversations.map((c) => c.otherUser));
     }
     final waiting = snapshot.outbox.toSet();
     snapshot.messages.forEach((conversationId, cached) {
@@ -139,6 +141,7 @@ class ChatStore extends ChangeNotifier {
       _conversations = await api.conversations();
       _sortConversations();
       People.instance.addAll(_conversations.map((c) => c.otherUser));
+      Identity.instance.contactsSeen(_conversations.map((c) => c.otherUser));
       lastError = null;
     } catch (e) {
       lastError = 'Could not load chats';
@@ -302,15 +305,20 @@ class ChatStore extends ChangeNotifier {
     });
   }
 
-  bool _trySend(ChatMessage message) => _sendFrame({
-        'type': 'chat.send',
-        'payload': {
-          'conversation_id': message.conversationId,
-          'client_id': message.clientId,
-          'content': message.content,
-          if (message.replyTo != null) 'reply_to_id': message.replyTo!.id,
-        },
-      });
+  bool _trySend(ChatMessage message) {
+    // Signed when first sent (the key may still be loading right after start).
+    message.signature ??= Identity.instance.sign(message);
+    return _sendFrame({
+      'type': 'chat.send',
+      'payload': {
+        'conversation_id': message.conversationId,
+        'client_id': message.clientId,
+        'content': message.content,
+        if (message.replyTo != null) 'reply_to_id': message.replyTo!.id,
+        if (message.signature != null) 'signature': message.signature,
+      },
+    });
+  }
 
   // --- server events ---------------------------------------------------------
 

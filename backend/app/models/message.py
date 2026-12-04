@@ -46,6 +46,10 @@ class Message(Base):
     # ID the phone generated for this message (idempotent retries).
     client_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
+    # Sender's Ed25519 signature (base64) over the message, made on their
+    # phone. The server only stores and relays it; the other phone checks it.
+    signature: Mapped[str | None] = mapped_column(String(100), nullable=True)
+
     # Ticks: delivered = the recipient's phone has it, read = they opened it.
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
