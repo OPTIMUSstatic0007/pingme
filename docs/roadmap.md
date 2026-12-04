@@ -95,7 +95,7 @@ App side (after Sprint 7.3 is committed, it touches the same files):
 - [ ] Low-data mode (Opus at lower bitrate)
 
 Infrastructure:
-- [x] Pick a TURN provider: Cloudflare TURN first (1,000 GB a month free), Metered Open Relay (500 MB a month) as the backup. The backend fetches short-lived Cloudflare logins and caches them
+- [x] Pick a TURN provider: ExpressTURN free first (1,000 GB a month, port 3478, no card), Metered (500 MB a month, ports 80/443) as the backup for networks that block 3478. Cloudflare TURN needs a card, so it's out
 - [x] Video drops to 300 kbps while a call goes through a relay, so the free allowances last longer
 
 ## Phase 3: Always reachable (the core feature)
