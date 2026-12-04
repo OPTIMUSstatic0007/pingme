@@ -10,15 +10,21 @@ Events the server sends on /ws ("from" is "server" unless noted):
     chat.delivered  to the sender      {conversation_id, message_ids}   (two ticks)
     chat.read       to the sender      {conversation_id, up_to_message_id, read_at}
     chat.typing     to the recipient   {conversation_id, typing}        "from" = typist
+    chat.deleted    to the recipient   {conversation_id, message_id, deleted_at}
     chat.error      to the sender      {client_id?, detail}
+
+Deleting for everyone is allowed for your own messages, up to
+DELETE_FOR_EVERYONE_WINDOW after sending. A recipient who was offline gets
+chat.deleted when they reconnect.
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Sequence
 from uuid import UUID
 
 from sqlalchemy import and_, func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
@@ -26,7 +32,7 @@ from app.core.rate_limit import limiter
 from app.core.time import utcnow
 from app.database.session import AsyncSessionLocal
 from app.models.conversation import Conversation
-from app.models.message import Message
+from app.models.message import Message, MessageHide
 from app.models.user import User
 from app.schemas.message import MAX_MESSAGE_LENGTH, MessageResponse
 from app.services.push_service import get_push_sender
@@ -37,6 +43,7 @@ logger = logging.getLogger(__name__)
 
 MAX_ACK_IDS = 500
 PENDING_BATCH = 500
+DELETE_FOR_EVERYONE_WINDOW = timedelta(hours=1)
 
 
 class ChatError(Exception):
@@ -81,6 +88,7 @@ async def send_message(
     conversation_id: UUID,
     content: str,
     client_id: str | None = None,
+    reply_to_id: UUID | None = None,
 ) -> Message:
     """Save the message, then deliver it (live, or by push if offline)."""
     content = validate_content(content)
@@ -103,11 +111,17 @@ async def send_message(
             if existing is not None:
                 return existing  # retry of a message we already have
 
+        if reply_to_id is not None:
+            quoted = await db.get(Message, reply_to_id)
+            if quoted is None or quoted.conversation_id != conversation_id:
+                raise ChatError("The message you replied to was not found", status=422)
+
         message = Message(
             conversation_id=conversation_id,
             sender_id=sender,
             content=content,
             client_id=client_id,
+            reply_to_id=reply_to_id,
         )
         db.add(message)
         conversation.updated_at = utcnow()  # chat list sorts by latest activity
@@ -123,6 +137,8 @@ async def send_message(
                 raise
             return existing
         await db.refresh(message)
+        # Load the quoted message now; the session is closed before it is sent.
+        await db.refresh(message, ["reply_to"])
 
     payload = message_json(message)
     event = {"from": str(sender), "type": "chat.message", "payload": {"message": payload}}
@@ -253,6 +269,91 @@ async def relay_typing(user: UUID, conversation_id: UUID, typing: bool) -> None:
     )
 
 
+async def delete_message(user: UUID, message_id: UUID, for_everyone: bool) -> None:
+    """Delete for me (hide it on my side) or for everyone (sender only, in time)."""
+    async with AsyncSessionLocal() as db:
+        message = await db.get(Message, message_id)
+        if message is None:
+            raise ChatError("Message not found", status=404)
+        conversation = await _conversation_for(db, message.conversation_id, user)
+
+        if not for_everyone:
+            await db.execute(
+                insert(MessageHide)
+                .values(user_id=user, message_id=message_id, created_at=utcnow())
+                .on_conflict_do_nothing()
+            )
+            await db.commit()
+            return
+
+        if message.sender_id != user:
+            raise ChatError("You can only delete your own messages for everyone", status=403)
+        if message.deleted_at is not None:
+            return  # already deleted
+        if utcnow() - message.created_at > DELETE_FOR_EVERYONE_WINDOW:
+            raise ChatError(
+                "Too late to delete for everyone. You can still delete it for yourself.",
+                status=403,
+            )
+        message.content = ""
+        message.reply_to_id = None
+        message.deleted_at = utcnow()
+        await db.commit()
+        recipient = _other(conversation, user)
+        event = {
+            "from": str(user),
+            "type": "chat.deleted",
+            "payload": {
+                "conversation_id": str(message.conversation_id),
+                "message_id": str(message.id),
+                "deleted_at": message.deleted_at.isoformat(),
+            },
+        }
+        if await manager.send_json(str(recipient), event):
+            message.deletion_notified = True
+            await db.commit()
+
+
+async def _deliver_pending_deletions(user: UUID) -> None:
+    """Tell a reconnecting phone about messages deleted while it was offline."""
+    async with AsyncSessionLocal() as db:
+        messages = (
+            await db.scalars(
+                select(Message)
+                .join(Conversation, Conversation.id == Message.conversation_id)
+                .where(
+                    (Conversation.participant_1_id == user)
+                    | (Conversation.participant_2_id == user),
+                    Message.sender_id != user,
+                    Message.deleted_at.is_not(None),
+                    Message.deletion_notified.is_(False),
+                )
+                .limit(PENDING_BATCH)
+            )
+        ).all()
+        told = []
+        for message in messages:
+            sent = await manager.send_json(
+                str(user),
+                {
+                    "from": str(message.sender_id),
+                    "type": "chat.deleted",
+                    "payload": {
+                        "conversation_id": str(message.conversation_id),
+                        "message_id": str(message.id),
+                        "deleted_at": message.deleted_at.isoformat(),
+                    },
+                },
+            )
+            if sent:
+                told.append(message.id)
+        if told:
+            await db.execute(
+                update(Message).where(Message.id.in_(told)).values(deletion_notified=True)
+            )
+            await db.commit()
+
+
 async def deliver_pending(user: UUID) -> int:
     """On connect: send messages that arrived while the user was offline."""
     async with AsyncSessionLocal() as db:
@@ -282,6 +383,7 @@ async def deliver_pending(user: UUID) -> int:
                 "payload": {"message": message_json(message)},
             },
         )
+    await _deliver_pending_deletions(user)
     return len(messages)
 
 

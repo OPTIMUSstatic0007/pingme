@@ -52,6 +52,7 @@ async def send_message(
             request.conversation_id,
             request.content,
             request.client_id,
+            request.reply_to_id,
         )
     except ChatError as e:
         status_code = status.HTTP_403_FORBIDDEN if e.status == 404 else e.status
@@ -114,3 +115,20 @@ async def mark_message_read(
     except (LookupError, PermissionError) as e:
         raise _http_error(e)
     await chat_service.mark_read(current_user.id, conversation_id, message_id)
+
+
+@router.delete("/{message_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_message(
+    message_id: UUID,
+    for_everyone: bool = Query(
+        default=False,
+        description="true: remove it for both people (your own messages, within 1 hour). "
+        "false: hide it only on your side.",
+    ),
+    current_user: User = Depends(get_current_user),
+):
+    """Delete a message for yourself, or for everyone."""
+    try:
+        await chat_service.delete_message(current_user.id, message_id, for_everyone)
+    except ChatError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)

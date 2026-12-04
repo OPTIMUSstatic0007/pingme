@@ -13,9 +13,10 @@ import 'widgets/connection_banner.dart';
 import 'widgets/time_label.dart';
 import 'profile_screen.dart';
 import '../services/blocks.dart';
+import '../services/api/api_client.dart';
 
 /// One conversation: grouped bubbles with day headers, ticks, typing,
-/// older messages on scroll.
+/// older messages on scroll, swipe to reply, delete, online / last seen.
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
     super.key,
@@ -43,6 +44,15 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _showJump = false;
   bool _hasText = false;
 
+  /// The message being answered (shown above the message box).
+  ChatMessage? _replyTo;
+
+  /// Keys of built bubbles, to scroll to a quoted message.
+  final Map<String, GlobalKey> _bubbleKeys = {};
+  String? _highlighted;
+  Timer? _highlightTimer;
+  String? _watchedUser;
+
   ChatStore get _store => widget.store;
 
   @override
@@ -50,6 +60,16 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     _store.open(widget.conversationId);
     _scroll.addListener(_onScroll);
+    _watchOtherPerson();
+  }
+
+  /// Online / last seen updates while this chat is open.
+  void _watchOtherPerson() {
+    if (_watchedUser != null) return;
+    final chat = _store.conversation(widget.conversationId);
+    if (chat == null) return;
+    _watchedUser = chat.otherUser.id;
+    _store.watchPresence(_watchedUser!);
   }
 
   void _onScroll() {
@@ -90,10 +110,13 @@ class _ChatScreenState extends State<ChatScreen> {
     final text = quick ?? _input.text;
     if (text.trim().isEmpty) return;
     HapticFeedback.lightImpact();
-    _store.send(widget.conversationId, text);
+    _store.send(widget.conversationId, text, replyTo: _replyTo);
     if (quick == null) {
       _input.clear();
-      setState(() => _hasText = false);
+      setState(() {
+        _hasText = false;
+        _replyTo = null;
+      });
     }
     _stopTyping();
     _jumpToLatest();
@@ -108,6 +131,14 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  bool _canReply(ChatMessage message) => message.id != null && !message.deleted;
+
+  void _startReply(ChatMessage message) {
+    if (!_canReply(message)) return;
+    HapticFeedback.selectionClick();
+    setState(() => _replyTo = message);
+  }
+
   Future<void> _showActions(ChatMessage message) async {
     HapticFeedback.mediumImpact();
     final failed = message.status == MessageStatus.failed;
@@ -117,17 +148,29 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
-              leading: const Icon(Icons.copy_rounded),
-              title: const Text('Copy'),
-              onTap: () => Navigator.pop(context, 'copy'),
-            ),
+            if (_canReply(message))
+              ListTile(
+                leading: const Icon(Icons.reply_rounded),
+                title: const Text('Reply'),
+                onTap: () => Navigator.pop(context, 'reply'),
+              ),
+            if (!message.deleted)
+              ListTile(
+                leading: const Icon(Icons.copy_rounded),
+                title: const Text('Copy'),
+                onTap: () => Navigator.pop(context, 'copy'),
+              ),
             if (failed)
               ListTile(
                 leading: const Icon(Icons.refresh_rounded),
                 title: const Text('Send again'),
                 onTap: () => Navigator.pop(context, 'retry'),
               ),
+            ListTile(
+              leading: Icon(Icons.delete_outline_rounded, color: Theme.of(context).colorScheme.error),
+              title: Text('Delete', style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              onTap: () => Navigator.pop(context, 'delete'),
+            ),
             const SizedBox(height: Space.sm),
           ],
         ),
@@ -135,21 +178,91 @@ class _ChatScreenState extends State<ChatScreen> {
     );
     if (!mounted) return;
     switch (action) {
+      case 'reply':
+        _startReply(message);
       case 'copy':
         await Clipboard.setData(ClipboardData(text: message.content));
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Copied'), duration: Duration(seconds: 1)),
-          );
-        }
+        _toast('Copied');
       case 'retry':
         _store.retry(message);
+      case 'delete':
+        await _confirmDelete(message);
     }
+  }
+
+  Future<void> _confirmDelete(ChatMessage message) async {
+    final forEveryone = _store.canDeleteForEveryone(message);
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete message?'),
+        content: Text(
+          forEveryone
+              ? 'Delete for everyone removes it from both phones.'
+              : 'It will be removed from this phone only.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, 'me'), child: const Text('Delete for me')),
+          if (forEveryone)
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'everyone'),
+              child: const Text('Delete for everyone'),
+            ),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+    try {
+      if (choice == 'everyone') {
+        await _store.deleteForEveryone(message);
+      } else {
+        await _store.deleteForMe(message);
+      }
+      if (_replyTo?.clientId == message.clientId) setState(() => _replyTo = null);
+    } catch (e) {
+      _toast(e is ApiException ? e.message : "Couldn't delete. Check your connection.");
+    }
+  }
+
+  void _toast(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(text), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  /// Scroll to the quoted message and flash it.
+  Future<void> _jumpToMessage(String messageId) async {
+    final loaded = _store.messagesFor(widget.conversationId).any((m) => m.id == messageId);
+    if (!loaded) {
+      _toast('Scroll up to find the original message');
+      return;
+    }
+    // Older bubbles are only built once near the screen: scroll up until it is.
+    for (var i = 0; i < 40 && _bubbleKeys[messageId]?.currentContext == null; i++) {
+      if (!_scroll.hasClients) return;
+      final position = _scroll.position;
+      if (position.pixels >= position.maxScrollExtent) break;
+      _scroll.jumpTo((position.pixels + position.viewportDimension * 0.8).clamp(0, position.maxScrollExtent));
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    final target = _bubbleKeys[messageId]?.currentContext;
+    if (target == null || !target.mounted) return;
+    await Scrollable.ensureVisible(target, alignment: 0.5, duration: Motion.medium, curve: Curves.easeOutCubic);
+    if (!mounted) return;
+    setState(() => _highlighted = messageId);
+    _highlightTimer?.cancel();
+    _highlightTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _highlighted = null);
+    });
   }
 
   @override
   void dispose() {
     _stopTyping();
+    _highlightTimer?.cancel();
+    if (_watchedUser != null) _store.unwatchPresence(_watchedUser!);
     _store.close(widget.conversationId);
     _input.dispose();
     _scroll.dispose();
@@ -162,6 +275,10 @@ class _ChatScreenState extends State<ChatScreen> {
       listenable: Listenable.merge([_store, BlockList.instance]),
       builder: (context, _) {
         final chat = _store.conversation(widget.conversationId);
+        if (_watchedUser == null && chat != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => _watchOtherPerson());
+        }
+        final presence = chat == null ? null : _store.presenceOf(chat.otherUser.id);
         final blocked = chat != null && BlockList.instance.isBlocked(chat.otherUser.id);
         final messages = _store.messagesFor(widget.conversationId);
         final typing = _store.isTyping(widget.conversationId);
@@ -203,11 +320,23 @@ class _ChatScreenState extends State<ChatScreen> {
                                   key: const ValueKey('typing'),
                                   style: theme.textTheme.bodySmall?.copyWith(color: scheme.primary),
                                 )
-                              : Text(
-                                  chat == null ? '' : '@${chat.otherUser.username}',
-                                  key: const ValueKey('username'),
-                                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                                ),
+                              : presence?.online == true && !blocked
+                                  ? Text(
+                                      'online',
+                                      key: const ValueKey('online'),
+                                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.primary),
+                                    )
+                                  : Text(
+                                      chat == null
+                                          ? ''
+                                          : presence?.lastSeenAt != null && !blocked
+                                              ? lastSeenLabel(presence!.lastSeenAt!)
+                                              : '@${chat.otherUser.username}',
+                                      key: ValueKey('status-${presence?.lastSeenAt}'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                                    ),
                         ),
                       ],
                     ),
@@ -267,13 +396,28 @@ class _ChatScreenState extends State<ChatScreen> {
                               final row = rows[rows.length - 1 - i];
                               if (row.day != null) return _DayChip(day: row.day!);
                               final message = row.message!;
-                              return _Bubble(
+                              final bubble = _Bubble(
+                                key: message.id == null
+                                    ? null
+                                    : _bubbleKeys.putIfAbsent(message.id!, () => GlobalKey()),
                                 message: message,
                                 mine: message.senderId == _store.myId,
+                                otherName: title,
+                                myId: _store.myId,
+                                highlighted: message.id != null && message.id == _highlighted,
                                 firstInGroup: row.first,
                                 lastInGroup: row.last,
                                 onRetry: () => _store.retry(message),
                                 onLongPress: () => _showActions(message),
+                                onQuoteTap: message.replyTo == null
+                                    ? null
+                                    : () => _jumpToMessage(message.replyTo!.id),
+                              );
+                              if (blocked || !_canReply(message)) return bubble;
+                              return _SwipeToReply(
+                                key: ValueKey('swipe-${message.clientId}'),
+                                onReply: () => _startReply(message),
+                                child: bubble,
                               );
                             },
                           ),
@@ -299,11 +443,26 @@ class _ChatScreenState extends State<ChatScreen> {
               if (blocked)
                 _BlockedBar(name: title, onUnblock: () => BlockList.instance.unblock(chat.otherUser.id))
               else
-                _Composer(
-                  controller: _input,
-                  hasText: _hasText,
-                  onChanged: _onTextChanged,
-                  onSend: _send,
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AnimatedSize(
+                      duration: Motion.fast,
+                      child: _replyTo == null
+                          ? const SizedBox(width: double.infinity)
+                          : _ReplyBar(
+                              name: _replyTo!.senderId == _store.myId ? 'yourself' : title,
+                              text: _replyTo!.content,
+                              onClose: () => setState(() => _replyTo = null),
+                            ),
+                    ),
+                    _Composer(
+                      controller: _input,
+                      hasText: _hasText,
+                      onChanged: _onTextChanged,
+                      onSend: _send,
+                    ),
+                  ],
                 ),
             ],
           ),
@@ -393,26 +552,37 @@ class _DayChip extends StatelessWidget {
 
 class _Bubble extends StatelessWidget {
   const _Bubble({
+    super.key,
     required this.message,
     required this.mine,
+    required this.otherName,
+    required this.myId,
+    required this.highlighted,
     required this.firstInGroup,
     required this.lastInGroup,
     required this.onRetry,
     required this.onLongPress,
+    this.onQuoteTap,
   });
 
   final ChatMessage message;
   final bool mine;
+  final String otherName;
+  final String myId;
+  final bool highlighted;
   final bool firstInGroup;
   final bool lastInGroup;
   final VoidCallback onRetry;
   final VoidCallback onLongPress;
+  final VoidCallback? onQuoteTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final failed = message.status == MessageStatus.failed;
+    final deleted = message.deleted;
     final foreground = mine ? Colors.white : scheme.onSurface;
+    final quote = message.replyTo;
     const big = Radius.circular(20);
     const small = Radius.circular(6);
 
@@ -430,21 +600,57 @@ class _Bubble extends StatelessWidget {
         child: GestureDetector(
           onTap: failed ? onRetry : null,
           onLongPress: onLongPress,
-          child: Container(
+          child: AnimatedContainer(
+            duration: Motion.medium,
             constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.78),
             padding: const EdgeInsets.fromLTRB(14, 9, 10, 6),
+            foregroundDecoration: BoxDecoration(
+              color: highlighted ? scheme.primary.withValues(alpha: 0.22) : Colors.transparent,
+              borderRadius: radius,
+            ),
             decoration: BoxDecoration(
-              gradient: mine ? Brand.gradient : null,
-              color: mine ? null : scheme.surfaceContainerHigh,
+              gradient: mine && !deleted ? Brand.gradient : null,
+              color: mine && !deleted
+                  ? null
+                  : deleted
+                      ? scheme.surfaceContainerLow
+                      : scheme.surfaceContainerHigh,
+              border: deleted ? Border.all(color: scheme.outlineVariant) : null,
               borderRadius: radius,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(
-                  message.content,
-                  style: TextStyle(color: foreground, fontSize: 15.5, height: 1.3),
-                ),
+                if (quote != null && !deleted)
+                  _Quote(
+                    quote: quote,
+                    name: quote.senderId == myId ? 'You' : otherName,
+                    onMine: mine,
+                    onTap: onQuoteTap,
+                  ),
+                if (deleted)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.block_rounded, size: 15, color: scheme.onSurfaceVariant),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          mine ? 'You deleted this message' : 'This message was deleted',
+                          style: TextStyle(
+                            color: scheme.onSurfaceVariant,
+                            fontSize: 14.5,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  Text(
+                    message.content,
+                    style: TextStyle(color: foreground, fontSize: 15.5, height: 1.3),
+                  ),
                 const SizedBox(height: 3),
                 Row(
                   mainAxisSize: MainAxisSize.min,
@@ -452,12 +658,12 @@ class _Bubble extends StatelessWidget {
                     Text(
                       clockTime(message.createdAt),
                       style: TextStyle(
-                        color: foreground.withValues(alpha: 0.72),
+                        color: (deleted ? scheme.onSurfaceVariant : foreground).withValues(alpha: 0.72),
                         fontSize: 11,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
-                    if (mine) ...[
+                    if (mine && !deleted) ...[
                       const SizedBox(width: 4),
                       _Ticks(status: message.status, color: foreground.withValues(alpha: 0.8)),
                     ],
@@ -479,6 +685,133 @@ class _Bubble extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The quoted message inside a reply bubble. Tap to jump to it.
+class _Quote extends StatelessWidget {
+  const _Quote({required this.quote, required this.name, required this.onMine, this.onTap});
+
+  final ReplyPreview quote;
+  final String name;
+  final bool onMine;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final accent = onMine ? Colors.white : scheme.primary;
+    final text = onMine ? Colors.white.withValues(alpha: 0.85) : scheme.onSurfaceVariant;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+        decoration: BoxDecoration(
+          color: onMine ? Colors.white.withValues(alpha: 0.16) : scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(10),
+          border: Border(left: BorderSide(color: accent, width: 3)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(name, style: TextStyle(color: accent, fontWeight: FontWeight.w700, fontSize: 12.5)),
+            const SizedBox(height: 1),
+            Text(
+              quote.deleted ? 'This message was deleted' : quote.content,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: text,
+                fontSize: 13.5,
+                fontStyle: quote.deleted ? FontStyle.italic : FontStyle.normal,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Drag a bubble to the right to answer it (it springs back).
+class _SwipeToReply extends StatefulWidget {
+  const _SwipeToReply({super.key, required this.onReply, required this.child});
+
+  final VoidCallback onReply;
+  final Widget child;
+
+  @override
+  State<_SwipeToReply> createState() => _SwipeToReplyState();
+}
+
+class _SwipeToReplyState extends State<_SwipeToReply> with SingleTickerProviderStateMixin {
+  static const _trigger = 64.0;
+  static const _max = 90.0;
+  late final AnimationController _back;
+  double _dx = 0;
+  double _from = 0;
+  bool _armed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _back = AnimationController(vsync: this, duration: Motion.fast)
+      ..addListener(() => setState(() => _dx = _from * (1 - _back.value)));
+  }
+
+  void _update(DragUpdateDetails d) {
+    setState(() => _dx = (_dx + d.delta.dx).clamp(0, _max));
+    final armed = _dx >= _trigger;
+    if (armed && !_armed) HapticFeedback.selectionClick();
+    _armed = armed;
+  }
+
+  void _end([DragEndDetails? _]) {
+    if (_armed) widget.onReply();
+    _armed = false;
+    _from = _dx;
+    _back.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _back.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final progress = (_dx / _trigger).clamp(0.0, 1.0);
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragUpdate: _update,
+      onHorizontalDragEnd: _end,
+      onHorizontalDragCancel: _end,
+      child: Stack(
+        alignment: Alignment.centerLeft,
+        children: [
+          if (_dx > 0)
+            Positioned(
+              left: 4,
+              child: Opacity(
+                opacity: progress,
+                child: Transform.scale(
+                  scale: 0.6 + 0.4 * progress,
+                  child: CircleAvatar(
+                    radius: 15,
+                    backgroundColor: scheme.surfaceContainerHigh,
+                    child: Icon(Icons.reply_rounded, size: 18, color: scheme.primary),
+                  ),
+                ),
+              ),
+            ),
+          Transform.translate(offset: Offset(_dx, 0), child: widget.child),
+        ],
       ),
     );
   }
@@ -594,6 +927,58 @@ class _Composer extends StatelessWidget {
   }
 }
 
+
+/// "Replying to Bob" strip above the message box.
+class _ReplyBar extends StatelessWidget {
+  const _ReplyBar({required this.name, required this.text, required this.onClose});
+
+  final String name;
+  final String text;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.xs, 0),
+      color: scheme.surface,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(Radii.sm),
+          border: Border(left: BorderSide(color: scheme.primary, width: 3)),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.reply_rounded, size: 18, color: scheme.primary),
+            const SizedBox(width: Space.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Replying to $name',
+                    style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w700, fontSize: 12.5),
+                  ),
+                  Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13.5)),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Cancel reply',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.close_rounded, size: 20),
+              onPressed: onClose,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 /// Shown instead of the message box when you blocked this person.
 class _BlockedBar extends StatelessWidget {

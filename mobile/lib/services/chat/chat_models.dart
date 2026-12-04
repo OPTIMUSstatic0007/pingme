@@ -2,6 +2,52 @@ import '../auth/auth_service.dart';
 
 enum MessageStatus { pending, sent, delivered, read, failed }
 
+/// The quoted message shown above a reply.
+class ReplyPreview {
+  ReplyPreview({required this.id, required this.senderId, required this.content, this.deletedAt});
+
+  factory ReplyPreview.fromJson(Map<String, dynamic> json) => ReplyPreview(
+        id: json['id'] as String,
+        senderId: json['sender_id'] as String,
+        content: json['content'] as String,
+        deletedAt: ChatMessage._date(json['deleted_at']),
+      );
+
+  factory ReplyPreview.of(ChatMessage message) => ReplyPreview(
+        id: message.id!,
+        senderId: message.senderId,
+        content: message.content.length > 200 ? message.content.substring(0, 200) : message.content,
+        deletedAt: message.deletedAt,
+      );
+
+  final String id;
+  final String senderId;
+  String content;
+  DateTime? deletedAt;
+
+  bool get deleted => deletedAt != null;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'sender_id': senderId,
+        'content': content,
+        'deleted_at': deletedAt?.toUtc().toIso8601String(),
+      };
+}
+
+/// Online / last seen of another person. Both empty when hidden.
+class Presence {
+  const Presence({this.online = false, this.lastSeenAt});
+
+  factory Presence.fromJson(Map<String, dynamic> json) => Presence(
+        online: json['online'] == true,
+        lastSeenAt: ChatMessage._date(json['last_seen_at']),
+      );
+
+  final bool online;
+  final DateTime? lastSeenAt;
+}
+
 class ChatMessage {
   ChatMessage({
     required this.clientId,
@@ -12,6 +58,8 @@ class ChatMessage {
     this.id,
     this.deliveredAt,
     this.readAt,
+    this.replyTo,
+    this.deletedAt,
     this.failed = false,
     this.error,
   });
@@ -25,6 +73,8 @@ class ChatMessage {
         createdAt: DateTime.parse(json['created_at'] as String).toLocal(),
         deliveredAt: _date(json['delivered_at']),
         readAt: _date(json['read_at']),
+        replyTo: _reply(json['reply_to']),
+        deletedAt: _date(json['deleted_at']),
       );
 
   /// Server id; null while the message is still waiting to be sent.
@@ -32,10 +82,17 @@ class ChatMessage {
   final String clientId;
   final String conversationId;
   final String senderId;
-  final String content;
+  /// Emptied when the sender deletes it for everyone.
+  String content;
   DateTime createdAt;
   DateTime? deliveredAt;
   DateTime? readAt;
+
+  /// The message this one answers, if any.
+  ReplyPreview? replyTo;
+
+  /// Set when the sender deleted it for everyone.
+  DateTime? deletedAt;
   bool failed;
   String? error;
 
@@ -50,6 +107,8 @@ class ChatMessage {
         'created_at': createdAt.toUtc().toIso8601String(),
         'delivered_at': deliveredAt?.toUtc().toIso8601String(),
         'read_at': readAt?.toUtc().toIso8601String(),
+        if (replyTo != null) 'reply_to': replyTo!.toJson(),
+        if (deletedAt != null) 'deleted_at': deletedAt!.toUtc().toIso8601String(),
         if (failed) 'failed': true,
         if (error != null) 'error': error,
       };
@@ -65,9 +124,20 @@ class ChatMessage {
         createdAt: DateTime.parse(json['created_at'] as String).toLocal(),
         deliveredAt: _date(json['delivered_at']),
         readAt: _date(json['read_at']),
+        replyTo: _reply(json['reply_to']),
+        deletedAt: _date(json['deleted_at']),
         failed: json['failed'] == true,
         error: json['error'] as String?,
       );
+
+  bool get deleted => deletedAt != null;
+
+  /// Mark as deleted for everyone: the text is gone on both phones.
+  void markDeleted(DateTime at) {
+    deletedAt = at;
+    content = '';
+    replyTo = null;
+  }
 
   MessageStatus get status {
     if (failed) return MessageStatus.failed;
@@ -79,6 +149,9 @@ class ChatMessage {
 
   static DateTime? _date(Object? value) =>
       value is String ? DateTime.parse(value).toLocal() : null;
+
+  static ReplyPreview? _reply(Object? value) =>
+      value is Map ? ReplyPreview.fromJson(value.cast<String, dynamic>()) : null;
 }
 
 class ConversationSummary {

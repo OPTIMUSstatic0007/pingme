@@ -216,7 +216,9 @@ class _ChatTile extends StatelessWidget {
         ? 'typing…'
         : last == null
             ? 'Say hi 👋'
-            : last.content;
+            : last.deleted
+                ? (mine ? 'You deleted this message' : 'This message was deleted')
+                : last.content;
     final unread = chat.unreadCount > 0;
 
     return InkWell(

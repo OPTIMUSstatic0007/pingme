@@ -1,10 +1,16 @@
 from typing import Sequence
 from uuid import UUID
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import exists, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.message import Message
+from app.models.message import Message, MessageHide
+
+
+def not_hidden_for(user_id: UUID):
+    """Filter: messages the user has not deleted for themselves."""
+    return ~exists().where(MessageHide.user_id == user_id, MessageHide.message_id == Message.id)
+
 
 
 class MessageRepository:
@@ -18,10 +24,17 @@ class MessageRepository:
         return message
 
     async def list_messages(
-        self, conversation_id: UUID | str, limit: int = 50, before: UUID | None = None
+        self,
+        conversation_id: UUID | str,
+        limit: int = 50,
+        before: UUID | None = None,
+        viewer: UUID | None = None,
     ) -> Sequence[Message]:
-        """The newest `limit` messages (older than `before` if given), oldest first."""
+        """The newest `limit` messages (older than `before` if given), oldest first.
+        With `viewer`, messages they deleted for themselves are left out."""
         query = select(Message).where(Message.conversation_id == conversation_id)
+        if viewer is not None:
+            query = query.where(not_hidden_for(viewer))
         if before is not None:
             cursor = await self.get_by_id(before)
             if cursor is None or cursor.conversation_id != conversation_id:

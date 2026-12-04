@@ -30,7 +30,9 @@ class MessageService:
         if not is_participant(conversation, user_id):
             raise PermissionError("User is not a participant in this conversation")
 
-        return await self.message_repository.list_messages(conversation_id, limit, before)
+        return await self.message_repository.list_messages(
+            conversation_id, limit, before, viewer=user_id
+        )
 
     async def check_can_mark_read(self, message_id: UUID, user_id: UUID) -> UUID:
         """Only the recipient may mark a message read. Returns its conversation id."""

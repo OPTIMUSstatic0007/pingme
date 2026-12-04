@@ -34,6 +34,7 @@ class UserResponse(_Avatar):
     read_receipts: bool = True
     photo_visibility: str = "everyone"
     notify_messages: bool = True
+    show_last_seen: bool = True
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -48,6 +49,7 @@ class UserUpdate(BaseModel):
     read_receipts: bool | None = None
     photo_visibility: Literal["everyone", "nobody"] | None = None
     notify_messages: bool | None = None
+    show_last_seen: bool | None = None
 
 
 class PublicUser(_Avatar):
@@ -71,3 +73,11 @@ class PublicUser(_Avatar):
 class DeleteAccount(BaseModel):
     # Type your username to confirm.
     confirm_username: str
+
+
+class Presence(BaseModel):
+    """Online / last seen. Both are empty when either person hides them."""
+
+    user_id: UUID
+    online: bool = False
+    last_seen_at: datetime | None = None

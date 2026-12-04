@@ -1,10 +1,13 @@
 """Handle "chat.*" frames from a signed-in user's /ws connection.
 
 Client frames:
-    {"type": "chat.send",      "payload": {"conversation_id", "client_id", "content"}}
+    {"type": "chat.send",      "payload": {"conversation_id", "client_id", "content",
+                                           "reply_to_id"?}}
     {"type": "chat.delivered", "payload": {"message_ids": [...]}}
     {"type": "chat.read",      "payload": {"conversation_id", "up_to_message_id"}}
     {"type": "chat.typing",    "payload": {"conversation_id", "typing": true|false}}
+    {"type": "chat.watch",     "payload": {"user_id"}}   online / last seen updates
+    {"type": "chat.unwatch",   "payload": {"user_id"}}
 """
 
 import logging
@@ -12,7 +15,7 @@ from uuid import UUID
 
 from app.database.session import AsyncSessionLocal
 from app.models.user import User
-from app.services import chat_service
+from app.services import chat_service, presence
 from app.services.chat_service import ChatError, message_json
 from app.websocket.connection_manager import manager
 
@@ -62,6 +65,10 @@ async def handle_chat(user_id: str, data: dict) -> None:
             await chat_service.relay_typing(
                 user, _uuid(payload.get("conversation_id")), bool(payload.get("typing"))
             )
+        elif kind == "chat.watch":
+            await presence.watch(user, _uuid(payload.get("user_id")))
+        elif kind == "chat.unwatch":
+            presence.unwatch(user, _uuid(payload.get("user_id")))
         else:
             raise ChatError(f"Unknown chat event {kind!r}")
     except ChatError as e:
@@ -88,6 +95,7 @@ async def _send(user: UUID, user_id: str, payload: dict) -> None:
         _uuid(payload.get("conversation_id")),
         payload.get("content"),
         client_id,
+        _uuid(payload["reply_to_id"]) if payload.get("reply_to_id") else None,
     )
     await manager.send_json(
         user_id,

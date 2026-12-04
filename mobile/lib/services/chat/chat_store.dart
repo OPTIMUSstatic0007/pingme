@@ -39,11 +39,18 @@ class ChatStore extends ChangeNotifier {
   static const pageSize = 50;
   static const _typingTimeout = Duration(seconds: 6);
 
+  /// Same limit as the server: your own messages, up to an hour after sending.
+  static const deleteForEveryoneWindow = Duration(hours: 1);
+
   List<ConversationSummary> _conversations = [];
   final Map<String, List<ChatMessage>> _messages = {};
   final Map<String, bool> _hasMore = {};
   final Map<String, Timer> _typing = {};
   final List<ChatMessage> _outbox = [];
+
+  /// Online / last seen of people whose chat is open (by user id).
+  final Map<String, Presence> _presence = {};
+  final Set<String> _watching = {};
 
   /// Every server message id we have seen, so a redelivered message is
   /// never shown or counted twice (even before a chat's history is loaded).
@@ -58,6 +65,7 @@ class ChatStore extends ChangeNotifier {
   bool hasOlder(String conversationId) => _hasMore[conversationId] ?? true;
   bool isTyping(String conversationId) => _typing.containsKey(conversationId);
   int get pendingCount => _outbox.length;
+  Presence? presenceOf(String userId) => _presence[userId];
   ConversationSummary? conversation(String id) =>
       _conversations.where((c) => c.id == id).firstOrNull;
 
@@ -186,7 +194,7 @@ class ChatStore extends ChangeNotifier {
 
   // --- sending ---------------------------------------------------------------
 
-  void send(String conversationId, String text) {
+  void send(String conversationId, String text, {ChatMessage? replyTo}) {
     final content = text.trim();
     if (content.isEmpty) return;
     final message = ChatMessage(
@@ -195,6 +203,7 @@ class ChatStore extends ChangeNotifier {
       senderId: myId,
       content: content,
       createdAt: DateTime.now(),
+      replyTo: replyTo?.id == null || replyTo!.deleted ? null : ReplyPreview.of(replyTo),
     );
     (_messages[conversationId] ??= []).add(message);
     _outbox.add(message);
@@ -217,8 +226,73 @@ class ChatStore extends ChangeNotifier {
     for (final message in List.of(_outbox)) {
       _trySend(message);
     }
+    // A new connection starts with no watches on the server.
+    for (final userId in _watching) {
+      _sendWatch(userId, true);
+    }
     // Catch up on anything that changed while we were offline.
     loadConversations();
+  }
+
+  // --- online / last seen ----------------------------------------------------
+
+  /// Get online / last seen updates for [userId] (while their chat is open).
+  void watchPresence(String userId) {
+    _watching.add(userId);
+    _sendWatch(userId, true);
+  }
+
+  void unwatchPresence(String userId) {
+    if (_watching.remove(userId)) _sendWatch(userId, false);
+  }
+
+  void _sendWatch(String userId, bool watch) => _sendFrame({
+        'type': watch ? 'chat.watch' : 'chat.unwatch',
+        'payload': {'user_id': userId},
+      });
+
+  // --- deleting --------------------------------------------------------------
+
+  bool canDeleteForEveryone(ChatMessage message) =>
+      message.senderId == myId &&
+      message.id != null &&
+      !message.deleted &&
+      DateTime.now().difference(message.createdAt) < deleteForEveryoneWindow;
+
+  /// Remove it from this phone only. Throws if the server can't be reached.
+  Future<void> deleteForMe(ChatMessage message) async {
+    if (message.id != null) {
+      await api.deleteMessage(message.id!, forEveryone: false);
+    }
+    _outbox.remove(message);
+    final list = _messages[message.conversationId];
+    list?.remove(message);
+    final chat = conversation(message.conversationId);
+    if (chat != null && chat.lastMessage?.clientId == message.clientId) {
+      chat.lastMessage = list?.lastOrNull;
+    }
+    notifyListeners();
+  }
+
+  /// Remove the text for both people. Throws with the server's reason.
+  Future<void> deleteForEveryone(ChatMessage message) async {
+    await api.deleteMessage(message.id!, forEveryone: true);
+    _applyDeleted(message.conversationId, message.id!, DateTime.now());
+    notifyListeners();
+  }
+
+  void _applyDeleted(String conversationId, String messageId, DateTime at) {
+    for (final m in _messages[conversationId] ?? const <ChatMessage>[]) {
+      if (m.id == messageId) m.markDeleted(at);
+      final quoted = m.replyTo;
+      if (quoted != null && quoted.id == messageId) {
+        quoted
+          ..content = ''
+          ..deletedAt = at;
+      }
+    }
+    final last = conversation(conversationId)?.lastMessage;
+    if (last != null && last.id == messageId && !last.deleted) last.markDeleted(at);
   }
 
   void sendTyping(String conversationId, bool typing) {
@@ -234,6 +308,7 @@ class ChatStore extends ChangeNotifier {
           'conversation_id': message.conversationId,
           'client_id': message.clientId,
           'content': message.content,
+          if (message.replyTo != null) 'reply_to_id': message.replyTo!.id,
         },
       });
 
@@ -254,6 +329,14 @@ class ChatStore extends ChangeNotifier {
         _onTyping(payload);
       case 'chat.error':
         _onError(payload);
+      case 'chat.deleted':
+        _applyDeleted(
+          payload['conversation_id'] as String,
+          payload['message_id'] as String,
+          DateTime.tryParse(payload['deleted_at'] as String? ?? '')?.toLocal() ?? DateTime.now(),
+        );
+      case 'chat.presence':
+        _presence[payload['user_id'] as String] = Presence.fromJson(payload);
     }
     notifyListeners();
   }
@@ -388,7 +471,9 @@ class ChatStore extends ChangeNotifier {
         // The server's ticks are newer than the saved copy.
         mine
           ..deliveredAt = fresh.deliveredAt ?? mine.deliveredAt
-          ..readAt = fresh.readAt ?? mine.readAt;
+          ..readAt = fresh.readAt ?? mine.readAt
+          ..replyTo = fresh.replyTo ?? mine.replyTo;
+        if (fresh.deleted && !mine.deleted) mine.markDeleted(fresh.deletedAt!);
       }
     }
     _seenIds.addAll(page.map((m) => m.id).whereType<String>());

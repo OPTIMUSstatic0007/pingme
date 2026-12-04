@@ -8,6 +8,9 @@ abstract class ChatApi {
 
   /// Find [username] and open (or reuse) a conversation with them.
   Future<String> startConversation(String username);
+
+  /// Delete for everyone (your own, within 1 hour) or only for you.
+  Future<void> deleteMessage(String messageId, {required bool forEveryone});
 }
 
 class RestChatApi implements ChatApi {
@@ -37,4 +40,8 @@ class RestChatApi implements ChatApi {
         await auth.authorizedPost('/conversations/', body: {'user_id': person.id});
     return (conversation as Map<String, dynamic>)['id'] as String;
   }
+
+  @override
+  Future<void> deleteMessage(String messageId, {required bool forEveryone}) =>
+      auth.authorizedDelete('/messages/$messageId?for_everyone=$forEveryone');
 }
