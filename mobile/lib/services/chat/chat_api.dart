@@ -19,6 +19,21 @@ abstract class ChatApi {
 
   /// Download a photo or PDF. Throws ApiException 410 once it is gone.
   Future<Uint8List> downloadMedia(String mediaId);
+
+  /// Find someone by username (to add them to a group).
+  Future<PingMeUser> lookupUser(String username);
+
+  // --- groups (up to 10 people) ---
+
+  /// Returns the new group's conversation id. You become its admin.
+  Future<String> createGroup(String title, List<String> userIds);
+  Future<GroupDetail> group(String conversationId);
+  Future<GroupDetail> renameGroup(String conversationId, String title);
+  Future<GroupDetail> addMembers(String conversationId, List<String> userIds);
+
+  /// An admin removing someone, or your own id to leave.
+  Future<void> removeMember(String conversationId, String userId);
+  Future<GroupDetail> setRole(String conversationId, String userId, {required bool admin});
 }
 
 class RestChatApi implements ChatApi {
@@ -28,7 +43,8 @@ class RestChatApi implements ChatApi {
 
   @override
   Future<List<ConversationSummary>> conversations() async {
-    final rows = await auth.authorizedGet('/conversations/') as List<dynamic>;
+    final rows =
+        await auth.authorizedGet('/conversations/', query: {'include_groups': 'true'}) as List<dynamic>;
     return rows.map((r) => ConversationSummary.fromJson(r as Map<String, dynamic>)).toList();
   }
 
@@ -66,4 +82,36 @@ class RestChatApi implements ChatApi {
   @override
   Future<Uint8List> downloadMedia(String mediaId) =>
       auth.authorizedBytes('/media/$mediaId', timeout: const Duration(minutes: 3));
+
+  @override
+  Future<PingMeUser> lookupUser(String username) => auth.lookupUser(username);
+
+  @override
+  Future<String> createGroup(String title, List<String> userIds) async {
+    final json = await auth.authorizedPost('/groups/', body: {'title': title, 'member_ids': userIds});
+    return (json as Map)['id'] as String;
+  }
+
+  GroupDetail _detail(Object? json) => GroupDetail.fromJson((json as Map).cast<String, dynamic>());
+
+  @override
+  Future<GroupDetail> group(String conversationId) async =>
+      _detail(await auth.authorizedGet('/groups/$conversationId'));
+
+  @override
+  Future<GroupDetail> renameGroup(String conversationId, String title) async =>
+      _detail(await auth.authorizedPatch('/groups/$conversationId', body: {'title': title}));
+
+  @override
+  Future<GroupDetail> addMembers(String conversationId, List<String> userIds) async => _detail(
+      await auth.authorizedPost('/groups/$conversationId/members', body: {'user_ids': userIds}));
+
+  @override
+  Future<void> removeMember(String conversationId, String userId) =>
+      auth.authorizedDelete('/groups/$conversationId/members/$userId');
+
+  @override
+  Future<GroupDetail> setRole(String conversationId, String userId, {required bool admin}) async =>
+      _detail(await auth.authorizedPut('/groups/$conversationId/members/$userId/role',
+          body: {'role': admin ? 'admin' : 'member'}));
 }

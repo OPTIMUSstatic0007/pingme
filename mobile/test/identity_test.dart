@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pingme/screens/chat_screen.dart';
+import 'no_group_api.dart';
 import 'package:pingme/screens/security_code_screen.dart';
 import 'package:pingme/services/auth/auth_service.dart';
 import 'package:pingme/services/call/call_controller.dart';
@@ -60,7 +61,7 @@ class OfflineRealtime extends RealtimeService {
   bool sendFrame(Map<String, dynamic> frame) => false;
 }
 
-class OneChatApi implements ChatApi {
+class OneChatApi with NoGroupApi implements ChatApi {
   @override
   Future<MediaInfo> uploadMedia(String conversationId, Uint8List bytes, {String? name}) =>
       throw UnimplementedError();

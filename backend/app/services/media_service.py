@@ -22,6 +22,7 @@ from app.core.time import utcnow
 from app.database.session import AsyncSessionLocal
 from app.models.conversation import Conversation
 from app.models.media import MediaFile
+from app.services.membership import is_member, other_person
 from app.services.privacy import has_blocked
 
 logger = logging.getLogger(__name__)
@@ -76,10 +77,7 @@ def clean_name(name: str | None) -> str | None:
 
 async def conversation_of(db, conversation_id: UUID, user: UUID) -> Conversation:
     conversation = await db.get(Conversation, conversation_id)
-    if conversation is None or user not in (
-        conversation.participant_1_id,
-        conversation.participant_2_id,
-    ):
+    if conversation is None or not await is_member(db, conversation, user):
         raise MediaError("Conversation not found", status=404)
     return conversation
 
@@ -88,12 +86,11 @@ async def save_upload(
     db, user: UUID, conversation_id: UUID, chunks: AsyncIterator[bytes], name: str | None
 ) -> MediaFile:
     conversation = await conversation_of(db, conversation_id, user)
-    other = (
-        conversation.participant_2_id
-        if conversation.participant_1_id == user
-        else conversation.participant_1_id
+    other = other_person(conversation, user)
+    blocked = other is not None and (
+        await has_blocked(db, user, other) or await has_blocked(db, other, user)
     )
-    if await has_blocked(db, user, other) or await has_blocked(db, other, user):
+    if blocked:
         raise MediaError("You can't send files in this chat", status=403)
 
     media_id = uuid4()

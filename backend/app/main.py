@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.auth.router import router as auth_router
 from app.api.calls.router import router as calls_router
 from app.api.conversations.router import router as conversations_router
+from app.api.groups.router import router as groups_router
 from app.api.devices.router import router as devices_router
 from app.api.media.router import router as media_router
 from app.api.messages.router import router as messages_router
@@ -47,6 +48,7 @@ if settings.CORS_ORIGINS:
 app.include_router(users_router)
 app.include_router(auth_router)
 app.include_router(conversations_router)
+app.include_router(groups_router)
 app.include_router(messages_router)
 app.include_router(calls_router)
 app.include_router(devices_router)

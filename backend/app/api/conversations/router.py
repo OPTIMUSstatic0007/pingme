@@ -1,7 +1,7 @@
 from typing import List
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_current_user
@@ -52,22 +52,29 @@ async def create_conversation(
 
 @router.get("/", response_model=List[ConversationSummary])
 async def list_conversations(
+    include_groups: bool = Query(
+        default=False, description="true: groups too. Older apps leave it out and see only 1:1."
+    ),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Chat list: newest activity first, with the other person, last message and unread count."""
-    rows = await ConversationRepository(db).summaries_for_user(current_user.id)
+    """Chat list: newest activity first, with the other person (or group info),
+    last message and unread count."""
+    rows = await ConversationRepository(db).summaries_for_user(current_user.id, include_groups)
     summaries = []
     for row in rows:
         last = row["last_message"]
         last = None if last is None else MessageResponse.model_validate(last)
-        receipts = current_user.read_receipts and row["other_user"].read_receipts
+        other = row.get("other_user")
+        receipts = other is None or (current_user.read_receipts and other.read_receipts)
         if last is not None and not receipts and last.sender_id == current_user.id:
             last = last.model_copy(update={"read_at": None, "is_read": False})
         summaries.append(
             ConversationSummary(
                 **ConversationResponse.model_validate(row["conversation"]).model_dump(),
-                other_user=row["other_user"],
+                other_user=other,
+                member_count=row.get("member_count"),
+                my_role=row.get("my_role"),
                 last_message=last,
                 unread_count=row["unread_count"],
             )

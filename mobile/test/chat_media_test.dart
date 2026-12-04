@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pingme/services/api/api_client.dart';
+import 'no_group_api.dart';
 import 'package:pingme/services/auth/auth_service.dart';
 import 'package:pingme/services/chat/chat_api.dart';
 import 'package:pingme/services/chat/chat_models.dart';
@@ -49,7 +50,7 @@ class MemoryFiles implements MediaFiles {
   Future<void> delete(String path) async => files.remove(path);
 }
 
-class MediaApi implements ChatApi {
+class MediaApi with NoGroupApi implements ChatApi {
   final uploads = <(String, Uint8List, String?)>[];
   final Map<String, Uint8List> server = {};
   Object? uploadError;

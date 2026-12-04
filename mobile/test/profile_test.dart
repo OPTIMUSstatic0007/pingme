@@ -57,8 +57,8 @@ void main() {
       updatedAt: DateTime(2026, 12, 3),
     );
     final back = ConversationSummary.fromCache(chat.toJson());
-    expect(back.otherUser.about, 'At work');
-    expect(back.otherUser.avatarUrl, '/users/b/avatar?v=5');
+    expect(back.otherUser!.about, 'At work');
+    expect(back.otherUser!.avatarUrl, '/users/b/avatar?v=5');
   });
 
   test('people directory updates when a photo changes', () {

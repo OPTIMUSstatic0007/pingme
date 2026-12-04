@@ -29,12 +29,15 @@ class MessageRepository:
         limit: int = 50,
         before: UUID | None = None,
         viewer: UUID | None = None,
+        since=None,
     ) -> Sequence[Message]:
         """The newest `limit` messages (older than `before` if given), oldest first.
         With `viewer`, messages they deleted for themselves are left out."""
         query = select(Message).where(Message.conversation_id == conversation_id)
         if viewer is not None:
             query = query.where(not_hidden_for(viewer))
+        if since is not None:
+            query = query.where(Message.created_at >= since)
         if before is not None:
             cursor = await self.get_by_id(before)
             if cursor is None or cursor.conversation_id != conversation_id:

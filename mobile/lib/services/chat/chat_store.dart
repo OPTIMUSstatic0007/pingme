@@ -112,8 +112,8 @@ class ChatStore extends ChangeNotifier {
     if (_conversations.isEmpty) {
       _conversations = List.of(snapshot.conversations);
       _sortConversations();
-      People.instance.addAll(_conversations.map((c) => c.otherUser));
-      Identity.instance.contactsSeen(_conversations.map((c) => c.otherUser));
+      People.instance.addAll(_conversations.map((c) => c.otherUser).nonNulls);
+      Identity.instance.contactsSeen(_conversations.map((c) => c.otherUser).nonNulls);
     }
     final waiting = snapshot.outbox.toSet();
     snapshot.messages.forEach((conversationId, cached) {
@@ -168,8 +168,12 @@ class ChatStore extends ChangeNotifier {
     try {
       _conversations = await api.conversations();
       _sortConversations();
-      People.instance.addAll(_conversations.map((c) => c.otherUser));
-      Identity.instance.contactsSeen(_conversations.map((c) => c.otherUser));
+      // Names for "Bob: …" previews and message labels.
+      for (final chat in _conversations) {
+        if (chat.isGroup && !_groups.containsKey(chat.id)) unawaited(loadGroup(chat.id));
+      }
+      People.instance.addAll(_conversations.map((c) => c.otherUser).nonNulls);
+      Identity.instance.contactsSeen(_conversations.map((c) => c.otherUser).nonNulls);
       lastError = null;
     } catch (e) {
       lastError = 'Could not load chats';
@@ -481,7 +485,7 @@ class ChatStore extends ChangeNotifier {
   // --- offline mode: same Wi-Fi --------------------------------------------------
 
   /// The other person in a 1-to-1 chat.
-  String? _peerOf(String conversationId) => conversation(conversationId)?.otherUser.id;
+  String? _peerOf(String conversationId) => conversation(conversationId)?.otherUser?.id;
 
   bool _sendToPeer(String conversationId, Map<String, dynamic> frame) {
     final local = _local;
@@ -629,8 +633,94 @@ class ChatStore extends ChangeNotifier {
         );
       case 'chat.presence':
         _presence[payload['user_id'] as String] = Presence.fromJson(payload);
+      case 'chat.group_updated':
+        _onGroupUpdated(payload['conversation_id'] as String);
     }
     notifyListeners();
+  }
+
+  // --- groups ----------------------------------------------------------------
+
+  final _groups = <String, GroupDetail>{};
+
+  /// Members and admins of a group, once loaded (see [loadGroup]).
+  GroupDetail? groupOf(String conversationId) => _groups[conversationId];
+
+  /// The name to show above someone's message in a group.
+  String senderName(String conversationId, String userId) {
+    final user = _groups[conversationId]?.member(userId)?.user ?? People.instance.byId(userId);
+    return user == null ? 'Someone' : (user.displayName ?? user.username);
+  }
+
+  Future<GroupDetail?> loadGroup(String conversationId) async {
+    try {
+      final detail = await api.group(conversationId);
+      _keepGroup(detail);
+      return detail;
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) _forgetConversation(conversationId); // removed, or left
+      return null;
+    } catch (e) {
+      debugPrint('[ChatStore] loadGroup: $e');
+      return _groups[conversationId];
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  void _keepGroup(GroupDetail detail) {
+    _groups[detail.id] = detail;
+    People.instance.addAll(detail.members.map((m) => m.user));
+  }
+
+  void _onGroupUpdated(String conversationId) {
+    loadConversations();
+    if (_groups.containsKey(conversationId) || _openConversation == conversationId) {
+      loadGroup(conversationId);
+    }
+  }
+
+  void _forgetConversation(String conversationId) {
+    _conversations.removeWhere((c) => c.id == conversationId);
+    _messages.remove(conversationId);
+    _groups.remove(conversationId);
+    _outbox.removeWhere((m) => m.conversationId == conversationId);
+  }
+
+  /// New group with you as admin. Returns its conversation id.
+  Future<String> createGroup(String title, List<String> userIds) async {
+    final id = await api.createGroup(title, userIds);
+    await loadConversations();
+    await loadGroup(id);
+    return id;
+  }
+
+  Future<void> renameGroup(String conversationId, String title) async {
+    _keepGroup(await api.renameGroup(conversationId, title));
+    await loadConversations();
+  }
+
+  Future<void> addGroupMembers(String conversationId, List<String> userIds) async {
+    _keepGroup(await api.addMembers(conversationId, userIds));
+    await loadConversations();
+  }
+
+  Future<void> removeGroupMember(String conversationId, String userId) async {
+    await api.removeMember(conversationId, userId);
+    if (userId == myId) {
+      _forgetConversation(conversationId);
+      notifyListeners();
+    } else {
+      await loadGroup(conversationId);
+      await loadConversations();
+    }
+  }
+
+  Future<void> leaveGroup(String conversationId) => removeGroupMember(conversationId, myId);
+
+  Future<void> setGroupAdmin(String conversationId, String userId, {required bool admin}) async {
+    _keepGroup(await api.setRole(conversationId, userId, admin: admin));
+    await loadConversations();
   }
 
   void _onSent(Map<String, dynamic> payload) {
