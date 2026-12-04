@@ -256,7 +256,7 @@ def test_chat_list_shows_other_person_last_message_and_unread(client):
     rows = client.get("/conversations/", headers=bob["headers"]).json()
     assert [r["id"] for r in rows] == [with_carol, with_alice]  # newest activity first
     alice_row = rows[1]
-    assert alice_row["other_user"] == {"id": alice["id"], "username": alice["username"], "display_name": None, "about": None, "avatar_url": None}
+    assert alice_row["other_user"] == {"id": alice["id"], "username": alice["username"], "display_name": None, "about": None, "avatar_url": None, "identity_key": None}
     assert alice_row["last_message"]["content"] == "are you there?"
     assert alice_row["unread_count"] == 2
     assert "email" not in str(alice_row["other_user"])

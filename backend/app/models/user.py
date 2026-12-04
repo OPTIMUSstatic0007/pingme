@@ -60,6 +60,14 @@ class User(Base):
         nullable=True,
     )
 
+    # Public half of the user's identity key (Ed25519, base64). The phone
+    # makes the key pair and keeps the private half; others use this to
+    # check message signatures and to compare security codes.
+    identity_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    identity_key_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     # --- settings ---
     # Off: others don't see when you read their messages, and you don't
     # see theirs (both ways, like WhatsApp).

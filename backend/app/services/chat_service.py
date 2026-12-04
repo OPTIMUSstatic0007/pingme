@@ -27,6 +27,7 @@ from sqlalchemy import and_, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
+from app.core.keys import check_signature
 from app.core.config import settings
 from app.core.rate_limit import limiter
 from app.core.time import utcnow
@@ -89,9 +90,14 @@ async def send_message(
     content: str,
     client_id: str | None = None,
     reply_to_id: UUID | None = None,
+    signature: str | None = None,
 ) -> Message:
     """Save the message, then deliver it (live, or by push if offline)."""
     content = validate_content(content)
+    try:
+        signature = check_signature(signature)
+    except ValueError as e:
+        raise ChatError(str(e), status=422)
 
     async with AsyncSessionLocal() as db:
         conversation = await _conversation_for(db, conversation_id, sender)
@@ -122,6 +128,7 @@ async def send_message(
             content=content,
             client_id=client_id,
             reply_to_id=reply_to_id,
+            signature=signature,
         )
         db.add(message)
         conversation.updated_at = utcnow()  # chat list sorts by latest activity
@@ -296,6 +303,7 @@ async def delete_message(user: UUID, message_id: UUID, for_everyone: bool) -> No
                 status=403,
             )
         message.content = ""
+        message.signature = None
         message.reply_to_id = None
         message.deleted_at = utcnow()
         await db.commit()

@@ -9,6 +9,7 @@ import 'core/server_discovery.dart';
 import 'screens/call_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
+import 'services/identity/identity.dart';
 import 'services/auth/auth_service.dart';
 import 'services/call/call_controller.dart';
 import 'services/call/call_media.dart';
@@ -161,9 +162,13 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     if (widget.realtime == null) BlockList.instance.load();
     _realtime.chatHandler = _store.handleEvent;
     _realtime.callHandler = _calls.handleMessage;
-    _realtime.onConnected = _store.flushOutbox;
+    _realtime.onConnected = () {
+      _store.flushOutbox();
+      Identity.instance.publish(widget.auth); // in case it failed earlier
+    };
     _calls.addListener(_showCallScreenWhenNeeded);
     WidgetsBinding.instance.addObserver(this);
+    if (widget.realtime == null) _startIdentity();
     _startChats();
     _realtime.start();
     // A restarted tunnel publishes a new address: follow it straight away.
@@ -171,6 +176,16 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     if (widget.realtime == null && PushService.available) {
       _push = PushService(widget.auth)..onCallAccepted = _acceptFromLockScreen;
       _push!.start().catchError((Object e) => debugPrint('[Shell] push start failed: $e'));
+    }
+  }
+
+  /// Load or create this phone's identity key, then publish its public half.
+  Future<void> _startIdentity() async {
+    try {
+      await Identity.instance.attach(widget.auth.user!.id);
+      await Identity.instance.publish(widget.auth);
+    } catch (e) {
+      debugPrint('[Shell] identity key unavailable: $e');
     }
   }
 
@@ -219,6 +234,7 @@ class _SignedInShellState extends State<SignedInShell> with WidgetsBindingObserv
     await AvatarImages.instance.clear();
     People.instance.clear();
     BlockList.instance.attach(null);
+    Identity.instance.detach();
     await _realtime.stop();
     await widget.auth.signOut(deviceToken: _push?.token);
   }

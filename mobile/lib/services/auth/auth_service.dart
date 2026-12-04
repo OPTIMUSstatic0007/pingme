@@ -20,6 +20,7 @@ class PingMeUser {
     this.photoVisibility,
     this.notifyMessages,
     this.showLastSeen,
+    this.identityKey,
   });
 
   factory PingMeUser.fromJson(Map<String, dynamic> json) => PingMeUser(
@@ -32,6 +33,7 @@ class PingMeUser {
         photoVisibility: json['photo_visibility'] as String?,
         notifyMessages: json['notify_messages'] as bool?,
         showLastSeen: json['show_last_seen'] as bool?,
+        identityKey: json['identity_key'] as String?,
       );
 
   final String id;
@@ -50,6 +52,9 @@ class PingMeUser {
   final bool? notifyMessages;
   final bool? showLastSeen;
 
+  /// Public identity key (base64), or null if their app hasn't made one yet.
+  final String? identityKey;
+
   /// What to show as the person's name.
   String get name => displayName ?? username;
 
@@ -63,6 +68,7 @@ class PingMeUser {
         if (photoVisibility != null) 'photo_visibility': photoVisibility,
         if (notifyMessages != null) 'notify_messages': notifyMessages,
         if (showLastSeen != null) 'show_last_seen': showLastSeen,
+        if (identityKey != null) 'identity_key': identityKey,
       };
 }
 
@@ -224,6 +230,14 @@ class AuthService extends ChangeNotifier {
     };
     if (body.isEmpty) return;
     final me = await _call(() => _authorized((t) => _api.patch('/users/me', body: body, token: t)));
+    await _setUser(PingMeUser.fromJson(me as Map<String, dynamic>));
+  }
+
+  /// Publish this phone's public identity key.
+  Future<void> publishIdentityKey(String publicKey) async {
+    final me = await _call(
+      () => _authorized((t) => _api.put('/users/me/identity-key', body: {'public_key': publicKey}, token: t)),
+    );
     await _setUser(PingMeUser.fromJson(me as Map<String, dynamic>));
   }
 
