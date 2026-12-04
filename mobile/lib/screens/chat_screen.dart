@@ -829,7 +829,7 @@ class _Ticks extends StatelessWidget {
       MessageStatus.pending => (Icons.schedule, color, 'Waiting to send'),
       MessageStatus.sent => (Icons.check, color, 'Sent'),
       MessageStatus.delivered => (Icons.done_all, color, 'Delivered'),
-      MessageStatus.read => (Icons.done_all, Brand.sky, 'Read'),
+      MessageStatus.read => (Icons.done_all, Brand.lime, 'Read'),
       MessageStatus.failed => (Icons.error_outline, Colors.white, 'Failed'),
     };
     return Icon(icon, size: 15, color: tint, semanticLabel: label);
