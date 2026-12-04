@@ -1,0 +1,3 @@
+# Scripts that run on the phone (Termux) must keep Unix line endings.
+*.sh text eol=lf
+deploy/termux/** text eol=lf
