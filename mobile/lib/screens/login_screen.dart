@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../services/auth/auth_service.dart';
+import '../ui/logo.dart';
 import '../ui/theme.dart';
 
 /// "Continue with Google". Debug builds also show an email/password form
@@ -58,26 +59,9 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Center(
-                    child: Container(
-                      width: 88,
-                      height: 88,
-                      decoration: BoxDecoration(
-                        gradient: Brand.gradient,
-                        borderRadius: BorderRadius.circular(28),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Brand.indigo.withValues(alpha: 0.35),
-                            blurRadius: 32,
-                            offset: const Offset(0, 12),
-                          ),
-                        ],
-                      ),
-                      child: const Icon(Icons.wifi_calling_3_rounded, size: 44, color: Colors.white),
-                    ),
-                  ),
+                  const Center(child: PingMeLogo()),
                   const SizedBox(height: Space.xl),
-                  Text('PingMe', textAlign: TextAlign.center, style: theme.textTheme.headlineLarge),
+                  PingMeWordmark(style: theme.textTheme.headlineLarge),
                   const SizedBox(height: Space.sm),
                   Text(
                     'Calls and messages over Wi-Fi.\nNo SIM needed.',
