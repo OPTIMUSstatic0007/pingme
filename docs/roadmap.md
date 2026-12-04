@@ -95,7 +95,8 @@ App side (after Sprint 7.3 is committed, it touches the same files):
 - [ ] Low-data mode (Opus at lower bitrate)
 
 Infrastructure:
-- [ ] Pick a TURN provider: free hosted tier (Metered / ExpressTURN) now, since Cloudflare Tunnel can't carry TURN's UDP
+- [x] Pick a TURN provider: Cloudflare TURN first (1,000 GB a month free), Metered Open Relay (500 MB a month) as the backup. The backend fetches short-lived Cloudflare logins and caches them
+- [x] Video drops to 300 kbps while a call goes through a relay, so the free allowances last longer
 
 ## Phase 3: Always reachable (the core feature)
 

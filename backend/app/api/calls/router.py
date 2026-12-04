@@ -26,7 +26,7 @@ router = APIRouter(
 )
 async def ice_servers(current_user: User = Depends(get_current_user)):
     """STUN/TURN servers for RTCPeerConnection. Fetch before each call."""
-    return build_ice_servers(str(current_user.id))
+    return await build_ice_servers(str(current_user.id))
 
 
 @router.post("/{call_id}/decline", status_code=status.HTTP_204_NO_CONTENT)

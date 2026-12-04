@@ -3,9 +3,11 @@
 import base64
 import hashlib
 import hmac
+import json
 from contextlib import contextmanager
 from uuid import uuid4
 
+import httpx
 import psycopg
 import pytest
 
@@ -83,6 +85,70 @@ def test_ice_servers_static_turn_login(client, monkeypatch):
 
     turn = client.get("/calls/ice-servers", headers=user["headers"]).json()["ice_servers"][1]
     assert (turn["username"], turn["credential"]) == ("free-user", "free-pass")
+
+
+def _fake_cloudflare(monkeypatch, handler):
+    """Point the Cloudflare TURN client at a fake server."""
+    from app.services import ice_service
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        ice_service.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+    )
+    monkeypatch.setattr(settings, "CLOUDFLARE_TURN_KEY_ID", "key-123")
+    monkeypatch.setattr(settings, "CLOUDFLARE_TURN_KEY_SECRET", "key-secret")
+    ice_service.cloudflare_turn.reset()
+
+
+CLOUDFLARE_REPLY = {
+    "iceServers": [
+        {"urls": ["stun:stun.cloudflare.com:3478"]},
+        {
+            "urls": ["turn:turn.cloudflare.com:3478?transport=udp", "turns:turn.cloudflare.com:443?transport=tcp"],
+            "username": "cf-user",
+            "credential": "cf-pass",
+        },
+    ]
+}
+
+
+def test_cloudflare_turn_goes_first_and_the_capped_relay_is_backup(client, monkeypatch):
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(201, json=CLOUDFLARE_REPLY)
+
+    _fake_cloudflare(monkeypatch, handler)
+    monkeypatch.setattr(settings, "TURN_URLS", ["turn:relay.example.com:80"])
+    monkeypatch.setattr(settings, "TURN_USERNAME", "free-user")
+    monkeypatch.setattr(settings, "TURN_PASSWORD", "free-pass")
+    user = new_user(client)
+
+    servers = client.get("/calls/ice-servers", headers=user["headers"]).json()["ice_servers"]
+    assert [s["username"] for s in servers] == [None, "cf-user", "free-user"]
+    assert servers[1]["urls"][0] == "turn:turn.cloudflare.com:3478?transport=udp"
+
+    request = calls[0]
+    assert request.url.path == "/v1/turn/keys/key-123/credentials/generate-ice-servers"
+    assert request.headers["authorization"] == "Bearer key-secret"
+    assert json.loads(request.content)["ttl"] == settings.TURN_CREDENTIAL_TTL_SECONDS
+
+    # Cached: the next call doesn't ask Cloudflare again.
+    client.get("/calls/ice-servers", headers=user["headers"])
+    assert len(calls) == 1
+
+
+def test_calls_still_work_when_cloudflare_is_down(client, monkeypatch):
+    _fake_cloudflare(monkeypatch, lambda request: httpx.Response(503))
+    monkeypatch.setattr(settings, "TURN_URLS", ["turn:relay.example.com:80"])
+    monkeypatch.setattr(settings, "TURN_USERNAME", "free-user")
+    monkeypatch.setattr(settings, "TURN_PASSWORD", "free-pass")
+    user = new_user(client)
+
+    response = client.get("/calls/ice-servers", headers=user["headers"])
+    assert response.status_code == 200
+    assert [s["username"] for s in response.json()["ice_servers"]] == [None, "free-user"]
 
 
 # --- call flows -------------------------------------------------------------

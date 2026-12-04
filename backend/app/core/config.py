@@ -62,6 +62,11 @@ class Settings(BaseSettings):
     TURN_USERNAME: str = ""
     TURN_PASSWORD: str = ""
     TURN_CREDENTIAL_TTL_SECONDS: int = 12 * 60 * 60
+    # Cloudflare TURN (1,000 GB a month free): the TURN key's id and secret
+    # from the Cloudflare dashboard (Realtime > TURN). When set it is listed
+    # first, so phones use it and the hosted TURN above is the backup.
+    CLOUDFLARE_TURN_KEY_ID: str = ""
+    CLOUDFLARE_TURN_KEY_SECRET: str = ""
 
     # Push notifications (Firebase Cloud Messaging). Path to the Firebase
     # service-account JSON. Keep that file outside the repo. Empty = push off.
