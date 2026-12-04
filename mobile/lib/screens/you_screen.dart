@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../core/call_settings.dart';
 import '../services/auth/auth_service.dart';
+import '../services/identity/identity.dart';
 import '../services/realtime/realtime_service.dart';
 import '../ui/theme.dart';
 import '../ui/theme_controller.dart';
 import '../ui/widgets.dart';
 import 'edit_profile_screen.dart';
+import 'qr_screens.dart';
 import 'settings_sections.dart';
 
 /// Your profile, appearance, video quality, privacy, notifications and account.
@@ -80,6 +82,29 @@ class YouScreen extends StatelessWidget {
                   ),
                 );
               },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, 0),
+            child: Card(
+              child: ListTile(
+                leading: const Icon(Icons.qr_code_2_rounded),
+                title: const Text('My QR code'),
+                subtitle: const Text('Friends scan it to chat with you'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () {
+                  final user = auth.user;
+                  if (user == null) return;
+                  Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => MyQrScreen(
+                      name: user.name,
+                      username: user.username,
+                      publicKey: Identity.instance.myPublicKey,
+                      imageUrl: user.avatarUrl,
+                    ),
+                  ));
+                },
+              ),
             ),
           ),
           const SectionLabel('Appearance'),

@@ -399,19 +399,16 @@ class _Events implements NearbyEvents {
 }
 
 /// Google Nearby Connections (Android, through Play Services).
-class PluginNearbyTransport implements NearbyTransport {
-  static const _serviceId = 'io.github.optimusstatic0007.pingme.nearby';
-  static const _strategy = Strategy.P2P_CLUSTER;
-  NearbyEvents? _events;
-
-  Nearby get _nearby => Nearby();
+/// The permissions Nearby Connections needs (offline chat and "Add nearby").
+class NearbyPermissions {
+  NearbyPermissions._();
 
   /// What Nearby Connections needs on this Android version: the Bluetooth
   /// permissions (Android 12+), "Nearby devices" (13+), and on every
   /// version location, which Play Services still checks (it refuses to
   /// start with MISSING_PERMISSION_ACCESS_COARSE_LOCATION otherwise).
   /// "Approximate" is enough; PingMe never reads the location.
-  Future<List<Permission>> _needed() async {
+  static Future<List<Permission>> _needed() async {
     final sdk = (await DeviceInfoPlugin().androidInfo).version.sdkInt;
     return [
       if (sdk >= 31) ...[Permission.bluetoothScan, Permission.bluetoothAdvertise, Permission.bluetoothConnect],
@@ -420,19 +417,33 @@ class PluginNearbyTransport implements NearbyTransport {
     ];
   }
 
-  @override
-  Future<bool> permitted() async {
+  /// Already allowed? (Never shows a dialog.)
+  static Future<bool> granted() async {
     for (final p in await _needed()) {
       if (!await p.isGranted) return false;
     }
     return true;
   }
 
-  @override
-  Future<bool> askPermission() async {
+  /// Show Android's dialog. False if anything was refused.
+  static Future<bool> ask() async {
     final results = await (await _needed()).request();
     return results.values.every((s) => s.isGranted);
   }
+}
+
+class PluginNearbyTransport implements NearbyTransport {
+  static const _serviceId = 'io.github.optimusstatic0007.pingme.nearby';
+  static const _strategy = Strategy.P2P_CLUSTER;
+  NearbyEvents? _events;
+
+  Nearby get _nearby => Nearby();
+
+  @override
+  Future<bool> permitted() => NearbyPermissions.granted();
+
+  @override
+  Future<bool> askPermission() => NearbyPermissions.ask();
 
   @override
   Future<bool> start(String name, NearbyEvents events) async {
