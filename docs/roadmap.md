@@ -196,7 +196,7 @@ How it works and how to restore: [docs/backups.md](backups.md).
 
 ## Phase 8: Deployment on our own PC (free, no credit card)
 
-> **Update 4 Dec 2026:** the server moved from the PC to a spare Moto G34 running Termux, reached through Tailscale Funnel (`pingme-moto.tail1ae30a.ts.net`). The PC items below are kept for reference.
+> **Update 4 Dec 2026:** the server moved from the PC to a spare Moto G34 running Termux, reached through Tailscale Funnel (`https://<device>.<tailnet>.ts.net`). The PC items below are kept for reference.
 
 Chosen setup: the backend runs on our own PC, and Cloudflare Tunnel gives it a public HTTPS/WSS address. No card needed anywhere.
 
