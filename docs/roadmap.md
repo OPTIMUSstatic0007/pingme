@@ -4,7 +4,7 @@ PingMe is an app-to-app calling and messaging app. The core use case: a person w
 
 **Budget rule for V1: zero spend.** Everything in V1 runs on free tiers or on our own server. Anything that needs paid storage or paid accounts moves to V2.
 
-_Last updated: 4 Dec 2026 (server on the Moto G34, nightly backups)_
+_Last updated: 5 Dec 2026 (groups, QR / nearby add, call screen changes, TURN fallback)_
 
 ---
 
@@ -15,6 +15,10 @@ _Last updated: 4 Dec 2026 (server on the Moto G34, nightly backups)_
 | Auth, refresh tokens, Google sign-in | Done |
 | Real-time chat over WebSocket: ticks, typing, reply, delete, online / last seen | Done |
 | Voice and video calls (WebRTC), ring when the app is closed (FCM) | Done |
+| Call screen: proximity screen-off, leave without hanging up | Done |
+| TURN relay: ExpressTURN first, Metered as backup | Done |
+| Group chats up to 10, with admins (Phase 12) | Done: messages, photos, PDFs |
+| Add people by QR code or Add nearby (Phase 12) | Done |
 | App UI: chats, profile, settings, privacy, blocking, green theme | Done |
 | Identity keys, signed messages, security codes (Phase 10A) | Done |
 | Server | Live on our own Moto G34 (Termux + Tailscale Funnel), since 4 Dec 2026 |
@@ -23,6 +27,7 @@ _Last updated: 4 Dec 2026 (server on the Moto G34, nightly backups)_
 | Offline mode: chat and calls on the same Wi-Fi / hotspot (Phase 10B) | Done |
 | Photos and PDFs (Phase 11) | Done |
 | Nearby mode (Phase 10C to F) | C built, needs a two-phone test; D to F planned |
+| Group calls | Later (needs an SFU) |
 
 ---
 
@@ -191,7 +196,7 @@ How it works and how to restore: [docs/backups.md](backups.md).
 
 ## Phase 8: Deployment on our own PC (free, no credit card)
 
-> **Update 4 Dec 2026:** the server moved from the PC to a spare Moto G34 running Termux, reached through Tailscale Funnel (`pingme-moto.tail1ae30a.ts.net`). The PC items below are kept for reference.
+> **Update 4 Dec 2026:** the server moved from the PC to a spare Moto G34 running Termux, reached through Tailscale Funnel (`https://<device>.<tailnet>.ts.net`). The PC items below are kept for reference.
 
 Chosen setup: the backend runs on our own PC, and Cloudflare Tunnel gives it a public HTTPS/WSS address. No card needed anywhere.
 
@@ -298,12 +303,31 @@ Notes:
 
 ---
 
+## Phase 12: Contacts, calls and groups
+
+**Call screen**
+- [x] Proximity sensor turns the screen off during voice calls (not video)
+- [x] Leave the call screen without hanging up; a bar on top of the app returns to the call
+
+**Add people without typing**
+- [x] My QR code in the You tab (`pingme://u/<username>?k=<key>`); scanning checks the identity key, so a fake code is refused
+- [x] "Scan QR code" and "Add nearby" in the New chat sheet. Add nearby uses Nearby Connections discovery only; no NFC (Android Beam is gone since Android 10)
+
+**Group chats (max 10 people)**
+- [x] `conversation_members` with roles; every access check goes through one membership service
+- [x] Creator is admin and can make others admin; admins add, remove and rename; anyone can leave
+- [x] Messages, photos and PDFs in groups; sender names above bubbles; read ticks turn blue when every member has read
+- [x] `chat.group_updated` live events; older apps keep working (groups only listed with `include_groups=true`)
+- [ ] Group calls (needs an SFU such as LiveKit, see V2)
+
+---
+
 ## V2 (needs funding or more storage)
 
 - Voice notes and video sharing. Photos and PDFs are planned in Phase 11 on our own server; video would need more storage and bandwidth (Cloudflare R2 / S3)
 - iOS app (Apple Developer account, PushKit, CallKit)
 - Desktop and web clients (Flutter already supports them)
-- Group chats and group calls (needs an SFU like LiveKit)
+- Group calls (needs an SFU like LiveKit). Group chats are done in Phase 12
 - Live call captions and translation (Whisper)
 - "PingMe Number": a real phone number that rings the app (Twilio / Plivo, paid)
 
@@ -321,3 +345,5 @@ Notes:
 8. Phase 6 and 7: E2EE and backups before inviting real users
 9. Phase 9: creative features
 10. Phase 10 A (identity keys), then Phase 11 (photos and PDFs), then Phase 10 B–E (same Wi-Fi, nearby, sync)
+11. Phase 12: call screen changes, QR / nearby add, group chats (done 4 Dec 2026)
+12. Next: end-to-end encryption (Phase 6), nearby calls (10D), sync merge (10E)
