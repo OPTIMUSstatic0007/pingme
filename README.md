@@ -64,7 +64,7 @@ API on http://localhost:8000, interactive docs at http://localhost:8000/docs. Mi
 ```bash
 cd backend
 python -m venv .venv
-.venv\Scriptsctivate          # Windows  (macOS/Linux: source .venv/bin/activate)
+.venv\Scripts\activate          # Windows  (macOS/Linux: source .venv/bin/activate)
 pip install -r requirements-dev.txt
 cp .env.example .env            # point DATABASE_URL at your Postgres, set SECRET_KEY
 alembic upgrade head
