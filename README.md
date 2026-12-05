@@ -1,19 +1,49 @@
 # PingMe
 
-App-to-app calling and messaging. Built so a phone with **no SIM card, only Wi-Fi**, can call and message you, and you can reach it back.
+App-to-app calling and messaging. Built so a phone with **no SIM card, only Wi-Fi**, can call and message you, and you can reach it back. When there is no internet at all, phones on the same Wi-Fi or hotspot, or simply near each other, can still chat.
 
-- **Backend:** FastAPI, async SQLAlchemy, PostgreSQL, Alembic, JWT auth (argon2 passwords)
-- **Mobile:** Flutter with `flutter_webrtc` for peer-to-peer voice calls
-- **Signaling:** WebSocket relay for call setup (offer, answer, ICE candidates, call invites)
+- **Backend:** FastAPI, async SQLAlchemy, PostgreSQL, Alembic, JWT auth (argon2 passwords, Google sign-in)
+- **Mobile:** Flutter (Android) with `flutter_webrtc` for peer-to-peer voice and video calls
+- **Real time:** one WebSocket per phone carries chat, typing, presence and call signaling
+- **Push:** Firebase Cloud Messaging rings the phone and shows message notices when the app is closed
+- **Hosting:** runs on a spare Android phone (Termux) behind Tailscale Funnel, zero monthly cost
 
-> Work in progress. See [docs/roadmap.md](docs/roadmap.md) for status and plans.
+See [docs/roadmap.md](docs/roadmap.md) for status and plans.
+
+## Features
+
+**Chat**
+- One-to-one chats and **groups of up to 10** with admins (add, remove, rename; anyone can leave)
+- Sent / delivered / read ticks, "typing…", online and last seen
+- Reply to a message, delete for me, delete for everyone (own messages, within 1 hour)
+- **Photos and PDFs**, kept on the server for 48 hours and then deleted
+- Chats are saved on the phone: the app opens offline and messages typed offline send later, even after the app was closed
+
+**Calls**
+- Voice and video calls (480p / 720p / 1080p), camera on/off mid-call
+- Incoming calls ring with Android's full-screen call screen, also from the lock screen
+- Proximity sensor turns the screen off during voice calls; leave the call screen without hanging up
+- TURN relay fallback for networks where a direct connection fails (ExpressTURN first, Metered as backup)
+- Call history
+
+**People and privacy**
+- Add people by username, by **QR code**, or with **Add nearby** (Bluetooth, no typing)
+- Profile photo and about, read receipts on/off, photo visibility, last seen on/off
+- Block users, sign out everywhere, delete account
+- Per-phone Ed25519 identity keys: every message is signed, and you can compare security codes
+
+**No internet**
+- **Same Wi-Fi or hotspot:** phones find each other (mDNS) and chat and call directly, encrypted, with no server
+- **Nearby:** chat over Bluetooth / Wi-Fi Direct with Google Nearby Connections
+- Messages sent while offline match up with the server copy when the internet is back
 
 ## Repository layout
 
 ```
-backend/   FastAPI app, Alembic migrations, tests, Dockerfile
+backend/   FastAPI app, Alembic migrations, tests, Dockerfile, go_live script
 mobile/    Flutter app
-docs/      Roadmap and project docs
+deploy/    Scripts for the phone server (termux/) and the PC backup pull (pc/)
+docs/      Roadmap, architecture, API, database, backups
 ```
 
 ## Quick start: backend
@@ -34,7 +64,7 @@ API on http://localhost:8000, interactive docs at http://localhost:8000/docs. Mi
 ```bash
 cd backend
 python -m venv .venv
-.venv\Scripts\activate          # Windows  (macOS/Linux: source .venv/bin/activate)
+.venv\Scriptsctivate          # Windows  (macOS/Linux: source .venv/bin/activate)
 pip install -r requirements-dev.txt
 cp .env.example .env            # point DATABASE_URL at your Postgres, set SECRET_KEY
 alembic upgrade head
@@ -45,38 +75,55 @@ python run.py
 
 **Windows note:** async psycopg does not work with the default Windows event loop. `run.py` handles this. If you start uvicorn yourself, add `--loop asyncio:SelectorEventLoop`.
 
+Optional settings in `backend/.env`: `FIREBASE_CREDENTIALS_FILE` (push), `GOOGLE_CLIENT_IDS` (Google sign-in), `TURN_PRIMARY_*` and `TURN_*` (call relay), `MEDIA_DIR` (where photos and PDFs are stored). See [backend/README.md](backend/README.md).
+
 ## Quick start: mobile
 
 ```bash
 cd mobile
 flutter pub get
 flutter run                                              # Android emulator: works as is
-flutter run --dart-define=SIGNALING_HOST=192.168.1.42    # real phone: your PC's Wi-Fi IP
+flutter run --dart-define=SIGNALING_HOST=192.168.1.42    # real phone on your Wi-Fi: your PC's IP
 ```
 
-The server address is set at build time, so nothing in the code changes when your IP does. The emulator default is `10.0.2.2` (the PC, seen from the emulator). For a real phone, pass your PC's Wi-Fi IP (`ipconfig` shows it), or save it once in a config file: see [mobile/config/README.md](mobile/config/README.md).
+The emulator default is `10.0.2.2` (the PC, seen from the emulator). For a real phone, pass your PC's Wi-Fi IP (`ipconfig` shows it), or save it once in a config file: see [mobile/config/README.md](mobile/config/README.md).
 
-The app opens on a login screen: **Continue with Google**. Debug builds also show a developer email/password login, handy on emulators without a Google account. After signing in you land on your **chats**: start one with "New chat" and a username. Messages show sent / delivered / read ticks and "typing…". Chats are saved on the phone, so the app opens and shows them even with no connection, and messages typed offline wait (clock icon) and send when the connection is back, even if the app was closed in between. Signing out deletes the saved chats. Tap 📞 in a chat to call; incoming calls open a full-screen call screen wherever you are (Accept / Decline, then mute, speaker, timer). Recent calls are under 📞 on the chat list. Chat and calls share one connection to the server.
+Builds made **without** `SIGNALING_HOST` read the live server address from Firebase Remote Config (`server_url`) at startup and follow changes while running. That is how release builds find the server.
 
-**Push notifications:** when the app is closed, an incoming call rings with Android's full-screen call screen (Accept / Decline work from the lock screen), an unanswered or cancelled call leaves a missed-call notice, and new messages show "New message from …" (never the text). The phone registers its push token after sign-in and removes it on sign-out. Without `google-services.json` the app still runs, with push off.
+```bash
+flutter build apk --release      # live build, uses Remote Config
+```
 
-Google sign-in and push need `mobile/android/app/google-services.json` (git-ignored; keep a copy outside the repo) and `GOOGLE_CLIENT_IDS` in `backend/.env`. See [backend/README.md](backend/README.md#google-sign-in).
+The app opens on **Continue with Google**. Debug builds also show a developer email/password login, handy on emulators without a Google account.
 
-## Going live (phones outside your Wi-Fi)
+Google sign-in, push and Remote Config need `mobile/android/app/google-services.json` (git-ignored; keep a copy outside the repo). Without it the app still runs, with push off. See [backend/README.md](backend/README.md#google-sign-in).
+
+## Hosting
+
+### On a spare Android phone (current setup)
+
+The live server runs on an old phone in [Termux](https://termux.dev): PostgreSQL, the FastAPI server on `127.0.0.1:8100`, and Tailscale (under `proot`) with Funnel giving it a permanent public `https://<device>.<tailnet>.ts.net` address. The scripts are in [`deploy/termux/`](deploy/termux):
+
+- `start.sh` starts everything and is safe to run again; cron reruns it every 5 minutes
+- `boot-start-pingme.sh` is the Termux:Boot hook (set Termux and Termux:Boot to *Unrestricted* battery, or Android may skip it after a reboot)
+- `backup.sh` runs the nightly backup
+- `crontab.txt` holds the cron entries
+
+Deploying new backend code: copy `backend/` to the phone, run `alembic upgrade head` in its venv, and restart the server.
+
+### On a PC
 
 ```bash
 python backend/scripts/go_live.py
 ```
 
-This starts the server in live mode on port 8100 (reachable only through the tunnel, dev-only routes off), switches on **Tailscale Funnel**, and publishes the permanent address `https://<pc>.<tailnet>.ts.net` to Firebase Remote Config as `server_url`. The app reads that address at startup and follows changes while running. Ctrl+C stops the server and switches Funnel off.
+Starts the server in live mode on port 8100 (dev-only routes off), switches on **Tailscale Funnel**, and publishes the address to Remote Config as `server_url`. Ctrl+C stops the server and switches Funnel off. `--tunnel cloudflare` uses a Cloudflare quick tunnel instead (no account, new address each time). The dev server (`run.py`, port 8000) is never put behind a tunnel.
 
-One-time setup: install Tailscale, sign in, and enable Funnel for the tailnet (`tailscale funnel 8100` prints the approval link). Needs `FIREBASE_CREDENTIALS_FILE` in `backend/.env`.
+Only one server should publish `server_url` at a time.
 
-`--tunnel cloudflare` uses a Cloudflare quick tunnel instead (no account; new address each time, and Cloudflare sometimes refuses new tunnels).
+### Backups
 
-The dev server (`backend/run.py`, port 8000) is never put behind a tunnel. Apps built with `--dart-define=SIGNALING_HOST=…` keep using that host instead (Wi-Fi-only testing).
-
-The PC has to stay on and awake while people use PingMe. Calls between very different networks may later need a TURN relay (`TURN_URLS` in `backend/.env`).
+Every night the server dumps the database, checks that the dump restores, encrypts it with [age](https://age-encryption.org) and keeps 7 daily, 4 weekly and 3 monthly copies. A PC task pulls them, and they are also uploaded to Google Drive. See [docs/backups.md](docs/backups.md).
 
 ## Tests
 
