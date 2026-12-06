@@ -5,7 +5,8 @@ rename the group. Anyone can leave. If the last admin leaves, the member who
 joined earliest becomes admin; when the last member leaves, the group is gone.
 
 Every change sends "chat.group_updated" {conversation_id} on /ws to everyone
-affected, so phones refresh the chat list.
+affected, so phones refresh the chat list. An admin can also delete the group
+for everyone ("chat.group_deleted", then "chat.group_updated" for older apps).
 """
 
 from datetime import timedelta
@@ -16,7 +17,9 @@ from sqlalchemy import select
 from app.core.time import utcnow
 from app.database.session import AsyncSessionLocal
 from app.models.conversation import MAX_GROUP_MEMBERS, Conversation, ConversationMember
+from app.models.media import MediaFile
 from app.models.user import User
+from app.services import media_service
 from app.services.membership import member_row, members
 from app.services.privacy import has_blocked
 from app.websocket.connection_manager import manager
@@ -171,6 +174,29 @@ async def remove_member(conversation_id: UUID, user: UUID, target: UUID) -> None
         if left:
             conversation.updated_at = utcnow()
         await db.commit()
+    await _notify(conversation_id, everyone)
+
+
+async def delete_group(conversation_id: UUID, user: UUID) -> None:
+    """An admin deletes the group, its members and its messages for everyone."""
+    async with AsyncSessionLocal() as db:
+        conversation, row = await _group_for(db, conversation_id, user)
+        _need_admin(row)
+        everyone = [m.user_id for m in await members(db, conversation_id)]
+        files = (
+            await db.scalars(select(MediaFile).where(MediaFile.conversation_id == conversation_id))
+        ).all()
+        for media in files:
+            media_service.remove_file(media)
+        await db.delete(conversation)  # members, messages and file rows go with it
+        await db.commit()
+    event = {
+        "from": "server",
+        "type": "chat.group_deleted",
+        "payload": {"conversation_id": str(conversation_id)},
+    }
+    for member in set(everyone):
+        await manager.send_json(str(member), event)
     await _notify(conversation_id, everyone)
 
 

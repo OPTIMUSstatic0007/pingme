@@ -7,6 +7,7 @@ import '../services/chat/chat_models.dart';
 import '../services/chat/chat_store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'widgets/delete_chat.dart';
 
 String _nameOf(PingMeUser user) => user.displayName ?? user.username;
 
@@ -379,6 +380,13 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     }
   }
 
+  Future<void> _deleteForEveryone(String title) async {
+    final navigator = Navigator.of(context);
+    if (await confirmDeleteGroupForEveryone(context, store, id, title)) {
+      navigator.popUntil((route) => route.isFirst);
+    }
+  }
+
   Future<void> _leave(String title) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -485,6 +493,12 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                       title: Text('Leave group', style: TextStyle(color: scheme.error)),
                       onTap: () => _leave(title),
                     ),
+                    if (iAmAdmin)
+                      ListTile(
+                        leading: Icon(Icons.delete_forever_outlined, color: scheme.error),
+                        title: Text('Delete group for everyone', style: TextStyle(color: scheme.error)),
+                        onTap: () => _deleteForEveryone(title),
+                      ),
                   ],
                 ),
         );

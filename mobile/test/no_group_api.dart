@@ -20,4 +20,8 @@ mixin NoGroupApi implements ChatApi {
   @override
   Future<GroupDetail> setRole(String conversationId, String userId, {required bool admin}) =>
       throw UnimplementedError();
+  @override
+  Future<void> deleteChat(String conversationId) => throw UnimplementedError();
+  @override
+  Future<void> deleteGroup(String conversationId) => throw UnimplementedError();
 }

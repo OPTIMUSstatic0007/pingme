@@ -320,6 +320,10 @@ Notes:
 - [x] `chat.group_updated` live events; older apps keep working (groups only listed with `include_groups=true`)
 - [ ] Group calls (needs an SFU such as LiveKit, see V2)
 
+**Delete chats and groups**
+- [x] `DELETE /conversations/{id}`: delete a chat for me. 1:1 hides everything up to now for me only (`conversation_clears`; a new message brings the chat back with just the new messages; `chat.cleared` to my other phones). For a group it means leaving
+- [x] `DELETE /groups/{id}`: admins delete a group, its messages and files for everyone (`chat.group_deleted`, then `chat.group_updated` for older apps)
+
 ---
 
 ## V2 (needs funding or more storage)

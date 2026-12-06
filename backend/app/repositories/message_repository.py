@@ -1,15 +1,24 @@
 from typing import Sequence
 from uuid import UUID
 
-from sqlalchemy import exists, select, tuple_
+from sqlalchemy import and_, exists, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.conversation import ConversationClear
 from app.models.message import Message, MessageHide
 
 
 def not_hidden_for(user_id: UUID):
-    """Filter: messages the user has not deleted for themselves."""
-    return ~exists().where(MessageHide.user_id == user_id, MessageHide.message_id == Message.id)
+    """Filter: messages the user has not deleted for themselves, one at a time
+    or by deleting the whole chat (everything up to cleared_at)."""
+    return and_(
+        ~exists().where(MessageHide.user_id == user_id, MessageHide.message_id == Message.id),
+        ~exists().where(
+            ConversationClear.user_id == user_id,
+            ConversationClear.conversation_id == Message.conversation_id,
+            Message.created_at <= ConversationClear.cleared_at,
+        ),
+    )
 
 
 
