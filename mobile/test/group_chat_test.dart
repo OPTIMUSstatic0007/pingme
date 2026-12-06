@@ -73,6 +73,18 @@ class GroupApi implements ChatApi {
   }
 
   @override
+  Future<void> deleteChat(String conversationId) async {
+    calls.add('deleteChat');
+    removed = true;
+  }
+
+  @override
+  Future<void> deleteGroup(String conversationId) async {
+    calls.add('deleteGroup');
+    removed = true;
+  }
+
+  @override
   Future<GroupDetail> renameGroup(String conversationId, String title) async => detail;
 
   @override
