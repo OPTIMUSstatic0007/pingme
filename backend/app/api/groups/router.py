@@ -90,6 +90,17 @@ async def remove_member(
         raise _http(e)
 
 
+@router.delete(
+    "/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[_limit]
+)
+async def delete_group(conversation_id: UUID, current_user: User = Depends(get_current_user)):
+    """Admins only: delete the group and its messages for everyone."""
+    try:
+        await group_service.delete_group(conversation_id, current_user.id)
+    except GroupError as e:
+        raise _http(e)
+
+
 @router.put(
     "/{conversation_id}/members/{user_id}/role",
     response_model=GroupDetail,
