@@ -245,6 +245,33 @@ void main() {
     expect(find.text('Leave group'), findsOneWidget);
   });
 
+  testWidgets('group info: admins can delete the group for everyone', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => TextButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => GroupInfoScreen(store: store, conversationId: gid)),
+          ),
+          child: const Text('open'),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    final delete = find.text('Delete group for everyone');
+    await tester.scrollUntilVisible(delete, 200, scrollable: find.byType(Scrollable).first);
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Trip for everyone?'), findsOneWidget);
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+
+    expect(api.calls, contains('deleteGroup'));
+    expect(store.conversation(gid), isNull);
+    expect(find.byType(GroupInfoScreen), findsNothing);
+  });
+
   testWidgets('group info: members see the list but no admin actions', (tester) async {
     api.detail = GroupDetail(id: gid, title: 'Trip', members: [
       member('bob', 'Bob', admin: true),
@@ -257,5 +284,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Make admin'), findsNothing);
     expect(find.text('Leave group'), findsOneWidget);
+    expect(find.text('Delete group for everyone'), findsNothing);
   });
 }

@@ -15,6 +15,7 @@ import '../services/realtime/realtime_service.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'widgets/connection_banner.dart';
+import 'widgets/delete_chat.dart';
 import 'widgets/time_label.dart';
 import 'group_screens.dart';
 import 'profile_screen.dart';
@@ -486,6 +487,19 @@ class _ChatScreenState extends State<ChatScreen> {
                       builder: (_) => GroupInfoScreen(store: _store, conversationId: widget.conversationId),
                     ),
                   ),
+                ),
+              if (chat != null)
+                PopupMenuButton<String>(
+                  tooltip: 'More',
+                  onSelected: (_) async {
+                    final navigator = Navigator.of(context);
+                    if (await confirmDeleteChat(context, _store, chat)) {
+                      navigator.popUntil((route) => route.isFirst);
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(value: 'delete', child: Text(isGroup ? 'Delete group' : 'Delete chat')),
+                  ],
                 ),
               const SizedBox(width: Space.xs),
             ],

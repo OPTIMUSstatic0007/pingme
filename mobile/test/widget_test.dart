@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pingme/screens/widgets/time_label.dart';
 
+import 'fake_shell.dart';
 import 'no_group_api.dart';
 import 'package:pingme/core/app_config.dart';
 import 'package:pingme/main.dart';
@@ -16,34 +17,9 @@ import 'package:pingme/services/chat/chat_api.dart';
 import 'package:pingme/services/chat/chat_cache.dart';
 import 'package:pingme/services/chat/chat_models.dart';
 import 'package:pingme/services/chat/chat_store.dart';
-import 'package:pingme/services/realtime/realtime_service.dart';
 import 'package:pingme/ui/theme.dart';
 
 final me = PingMeUser(id: 'me-id', username: 'aditya');
-
-/// AuthService that never touches the network or secure storage.
-class FakeAuth extends AuthService {
-  FakeAuth({PingMeUser? signedInAs}) : _fakeUser = signedInAs;
-  final PingMeUser? _fakeUser;
-
-  @override
-  PingMeUser? get user => _fakeUser;
-  @override
-  bool get isSignedIn => _fakeUser != null;
-  @override
-  Future<bool> restoreSession() async => isSignedIn;
-}
-
-/// Realtime connection that stays offline (no sockets, no timers).
-class OfflineRealtime extends RealtimeService {
-  OfflineRealtime(AuthService auth) : super(auth: auth);
-  @override
-  void start() {}
-  @override
-  Future<void> stop() async {}
-  @override
-  bool sendFrame(Map<String, dynamic> frame) => false;
-}
 
 class FakeChatApi with NoGroupApi implements ChatApi {
   @override

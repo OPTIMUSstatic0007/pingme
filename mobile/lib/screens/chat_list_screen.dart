@@ -15,6 +15,7 @@ import 'chat_screen.dart';
 import 'group_screens.dart';
 import 'qr_screens.dart';
 import 'widgets/connection_banner.dart';
+import 'widgets/delete_chat.dart';
 import 'widgets/time_label.dart';
 
 /// Chats tab: search, then your chats, newest first.
@@ -233,6 +234,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
                                     : null,
                                 typing: store.isTyping(chats[i].id),
                                 onTap: () => _openChat(chats[i].id),
+                                onLongPress: () => showChatActions(context, store, chats[i]),
                               ),
                             ),
                 ),
@@ -252,6 +254,7 @@ class _ChatTile extends StatelessWidget {
     this.senderName,
     required this.typing,
     required this.onTap,
+    this.onLongPress,
   });
 
   final ConversationSummary chat;
@@ -261,6 +264,7 @@ class _ChatTile extends StatelessWidget {
   final String Function(String userId)? senderName;
   final bool typing;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -281,6 +285,7 @@ class _ChatTile extends StatelessWidget {
 
     return InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: 10),
         child: Row(
