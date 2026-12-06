@@ -34,6 +34,12 @@ abstract class ChatApi {
   /// An admin removing someone, or your own id to leave.
   Future<void> removeMember(String conversationId, String userId);
   Future<GroupDetail> setRole(String conversationId, String userId, {required bool admin});
+
+  /// Delete a chat from my list (the others keep theirs). For a group: leave it.
+  Future<void> deleteChat(String conversationId);
+
+  /// Admins: delete a group and its messages for everyone.
+  Future<void> deleteGroup(String conversationId);
 }
 
 class RestChatApi implements ChatApi {
@@ -109,6 +115,12 @@ class RestChatApi implements ChatApi {
   @override
   Future<void> removeMember(String conversationId, String userId) =>
       auth.authorizedDelete('/groups/$conversationId/members/$userId');
+
+  @override
+  Future<void> deleteChat(String conversationId) => auth.authorizedDelete('/conversations/$conversationId');
+
+  @override
+  Future<void> deleteGroup(String conversationId) => auth.authorizedDelete('/groups/$conversationId');
 
   @override
   Future<GroupDetail> setRole(String conversationId, String userId, {required bool admin}) async =>

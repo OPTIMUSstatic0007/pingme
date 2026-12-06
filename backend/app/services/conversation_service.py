@@ -45,6 +45,7 @@ class ConversationService:
 
         existing = await self.conversation_repository.find_between_users(first, second)
         if existing:
+            await self.conversation_repository.reopen_if_cleared(existing, user1_id)
             return existing
 
         try:

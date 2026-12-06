@@ -162,11 +162,23 @@ class ChatStore extends ChangeNotifier {
 
   // --- loading ---------------------------------------------------------------
 
+  /// Counts chat list requests, so an answer that arrives after a newer one
+  /// is ignored (it could be missing a chat made in between).
+  int _listRequest = 0;
+
   Future<void> loadConversations() async {
+    final request = ++_listRequest;
     loadingConversations = true;
     notifyListeners();
     try {
-      _conversations = await api.conversations();
+      final fresh = await api.conversations();
+      if (request != _listRequest) return;
+      // Chats deleted while this phone was away (or from another phone).
+      final kept = fresh.map((c) => c.id).toSet();
+      for (final gone in _conversations.map((c) => c.id).where((id) => !kept.contains(id)).toList()) {
+        _forgetConversation(gone);
+      }
+      _conversations = fresh;
       _sortConversations();
       // Names for "Bob: …" previews and message labels.
       for (final chat in _conversations) {
@@ -176,11 +188,14 @@ class ChatStore extends ChangeNotifier {
       Identity.instance.contactsSeen(_conversations.map((c) => c.otherUser).nonNulls);
       lastError = null;
     } catch (e) {
+      if (request != _listRequest) return;
       lastError = 'Could not load chats';
       debugPrint('[ChatStore] loadConversations: $e');
     } finally {
-      loadingConversations = false;
-      notifyListeners();
+      if (request == _listRequest) {
+        loadingConversations = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -635,6 +650,9 @@ class ChatStore extends ChangeNotifier {
         _presence[payload['user_id'] as String] = Presence.fromJson(payload);
       case 'chat.group_updated':
         _onGroupUpdated(payload['conversation_id'] as String);
+      case 'chat.cleared' || 'chat.group_deleted':
+        // Deleted on another phone of mine, or an admin deleted the group.
+        _forgetConversation(payload['conversation_id'] as String);
     }
     notifyListeners();
   }
@@ -717,6 +735,25 @@ class ChatStore extends ChangeNotifier {
   }
 
   Future<void> leaveGroup(String conversationId) => removeGroupMember(conversationId, myId);
+
+  /// Delete a chat (or leave a group) and wipe it from this phone. The other
+  /// people keep their copy; a new message brings a 1:1 chat back.
+  Future<void> deleteChat(String conversationId) async {
+    await api.deleteChat(conversationId);
+    await _dropConversation(conversationId);
+  }
+
+  /// Admins: delete a group for every member.
+  Future<void> deleteGroupForEveryone(String conversationId) async {
+    await api.deleteGroup(conversationId);
+    await _dropConversation(conversationId);
+  }
+
+  Future<void> _dropConversation(String conversationId) async {
+    _forgetConversation(conversationId);
+    notifyListeners();
+    await saveNow();
+  }
 
   Future<void> setGroupAdmin(String conversationId, String userId, {required bool admin}) async {
     _keepGroup(await api.setRole(conversationId, userId, admin: admin));

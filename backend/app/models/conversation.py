@@ -118,3 +118,18 @@ class ConversationMember(Base):
     read_up_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     user: Mapped["User"] = relationship("User", lazy="selectin")
+
+
+class ConversationClear(Base):
+    """'Delete chat' for one person: their messages up to cleared_at are gone
+    for them. The other person keeps everything."""
+
+    __tablename__ = "conversation_clears"
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    conversation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True
+    )
+    cleared_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

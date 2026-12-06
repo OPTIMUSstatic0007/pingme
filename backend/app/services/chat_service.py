@@ -36,6 +36,7 @@ from app.models.conversation import Conversation, ConversationMember
 from app.models.media import MediaFile
 from app.models.message import Message, MessageHide
 from app.models.user import User
+from app.repositories.message_repository import not_hidden_for
 from app.schemas.message import MAX_MESSAGE_LENGTH, MessageResponse
 from app.services import media_service
 from app.services.push_service import get_push_sender
@@ -432,6 +433,7 @@ async def deliver_pending(user: UUID) -> int:
                         | (Conversation.participant_2_id == user),
                         Message.sender_id != user,
                         Message.delivered_at.is_(None),
+                        not_hidden_for(user),
                     )
                 )
                 .order_by(Message.created_at)

@@ -16,6 +16,7 @@ from app.schemas.conversation import (
     ConversationSummary,
 )
 from app.schemas.message import MessageResponse
+from app.services.chat_delete import ChatDeleteError, clear_chat
 from app.services.conversation_service import ConversationService
 
 router = APIRouter(
@@ -94,3 +95,19 @@ async def get_conversation(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except PermissionError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+
+
+@router.delete(
+    "/{conversation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(limit_by_user("chat_delete", limit=30, window_seconds=60))],
+)
+async def delete_conversation(
+    conversation_id: UUID, current_user: User = Depends(get_current_user)
+):
+    """Delete a chat from my list (the other people keep theirs). For a group
+    this means leaving it."""
+    try:
+        await clear_chat(current_user.id, conversation_id)
+    except ChatDeleteError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
