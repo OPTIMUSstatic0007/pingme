@@ -118,4 +118,19 @@ void main() {
     expect(saved.conversations.map((c) => c.id), [tripId]);
     expect(saved.messages.containsKey(chat), isFalse);
   });
+
+  test('an older chat list arriving late does not wipe a chat the newer one has', () async {
+    api.holdLists = true;
+    final older = store.loadConversations(); // asked before the group existed
+    final newer = store.loadConversations();
+    final withoutGroup = api.listed().where((c) => c.id != tripId).toList();
+
+    api.pending[1].complete(api.listed()); // newer answer first
+    await newer;
+    api.pending[0].complete(withoutGroup); // then the stale one
+    await older;
+
+    expect(listed(), contains(tripId));
+    expect(store.messagesFor(tripId), isNotEmpty);
+  });
 }

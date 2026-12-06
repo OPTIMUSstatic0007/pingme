@@ -168,3 +168,16 @@ def test_group_delete_removes_media_files(client):
     assert client.delete(f"/groups/{gid}", headers=alice["headers"]).status_code == 204
 
     assert not (media_dir() / media["id"]).exists()
+
+
+def test_starting_the_chat_again_brings_it_back_empty(client):
+    alice, bob = new_user(client), new_user(client)
+    chat = chat_between(client, alice, bob)
+    say(client, bob, chat, "old")
+    delete_chat(client, alice, chat)
+
+    assert chat_between(client, alice, bob) == chat
+
+    row = row_for(client, alice, chat)
+    assert row is not None and row["last_message"] is None
+    assert history(client, alice, chat) == []

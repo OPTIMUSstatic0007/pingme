@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.conversation import Conversation, ConversationClear, ConversationMember
 from app.models.message import Message
+from app.core.time import utcnow
 from app.models.user import User
 from app.repositories.message_repository import not_hidden_for
 from app.services.membership import conversations_of
@@ -42,6 +43,14 @@ class ConversationRepository:
             select(Conversation).where(Conversation.id == conversation_id)
         )
         return result.scalar_one_or_none()
+
+    async def reopen_if_cleared(self, conversation: Conversation, user_id: UUID) -> None:
+        """Someone who deleted this chat starts it again: show it in their list
+        (still without the deleted messages)."""
+        if await self.db.get(ConversationClear, (user_id, conversation.id)) is None:
+            return
+        conversation.updated_at = utcnow()
+        await self.db.commit()
 
     async def find_between_users(
         self, user1_id: UUID | str, user2_id: UUID | str
@@ -101,17 +110,18 @@ class ConversationRepository:
             ).all()
         ) if my_rows else {}
 
-        # Direct chats I deleted stay out of my list until a new message comes.
-        cleared = set(
+        # Direct chats I deleted stay out of my list until something happens
+        # after that: a new message, or I start the chat again.
+        cleared = dict(
             (
-                await self.db.scalars(
-                    select(ConversationClear.conversation_id).where(
+                await self.db.execute(
+                    select(ConversationClear.conversation_id, ConversationClear.cleared_at).where(
                         ConversationClear.user_id == user_id,
                         ConversationClear.conversation_id.in_([c.id for c in direct]),
                     )
                 )
             ).all()
-        ) if direct else set()
+        ) if direct else {}
 
         users = {
             u.id: u
@@ -176,7 +186,7 @@ class ConversationRepository:
             else:
                 if others[c.id] not in users:
                     continue
-                if c.id in cleared and c.id not in last_messages:
+                if c.id in cleared and c.updated_at <= cleared[c.id]:
                     continue
                 row["other_user"] = users[others[c.id]]
             rows.append(row)

@@ -129,4 +129,31 @@ void main() {
     expect(find.byType(ChatScreen), findsNothing);
     expect(find.text('open'), findsOneWidget);
   });
+
+  testWidgets('an open chat closes when it is deleted somewhere else', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => TextButton(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => ChatScreen(
+              conversationId: tripId,
+              store: store,
+              realtime: OfflineRealtime(auth),
+              calls: calls,
+            ),
+          )),
+          child: const Text('open'),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ChatScreen), findsOneWidget);
+
+    store.handleEvent({'type': 'chat.group_deleted', 'payload': {'conversation_id': tripId}});
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ChatScreen), findsNothing);
+    expect(find.text('open'), findsOneWidget);
+  });
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:pingme/services/auth/auth_service.dart';
@@ -19,8 +20,21 @@ class DeleteApi with NoGroupApi implements ChatApi {
   bool chatListed = true;
   bool groupListed = true;
 
+  /// When set, conversations() waits on these, oldest call first.
+  final pending = <Completer<List<ConversationSummary>>>[];
+  bool holdLists = false;
+
   @override
-  Future<List<ConversationSummary>> conversations() async => [
+  Future<List<ConversationSummary>> conversations() {
+    if (holdLists) {
+      final c = Completer<List<ConversationSummary>>();
+      pending.add(c);
+      return c.future;
+    }
+    return Future.value(listed());
+  }
+
+  List<ConversationSummary> listed() => [
         if (chatListed)
           ConversationSummary(
             id: chat,

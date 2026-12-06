@@ -71,7 +71,24 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     _store.open(widget.conversationId);
     _scroll.addListener(_onScroll);
+    _hadChat = _store.conversation(widget.conversationId) != null;
+    _store.addListener(_closeIfDeleted);
     _watchOtherPerson();
+  }
+
+  bool _hadChat = false;
+
+  /// Deleted on another phone, or an admin deleted the group: leave the screen.
+  void _closeIfDeleted() {
+    final exists = _store.conversation(widget.conversationId) != null;
+    if (exists) {
+      _hadChat = true;
+      return;
+    }
+    if (!_hadChat || !mounted) return;
+    _hadChat = false;
+    final route = ModalRoute.of(context);
+    if (route != null && route.isActive) Navigator.of(context).removeRoute(route);
   }
 
   /// Online / last seen updates while this chat is open.
@@ -358,6 +375,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _stopTyping();
     _highlightTimer?.cancel();
     if (_watchedUser != null) _store.unwatchPresence(_watchedUser!);
+    _store.removeListener(_closeIfDeleted);
     _store.close(widget.conversationId);
     _input.dispose();
     _scroll.dispose();
