@@ -4,7 +4,7 @@ from uuid import UUID
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.conversation import Conversation, ConversationMember
+from app.models.conversation import Conversation, ConversationClear, ConversationMember
 from app.models.message import Message
 from app.models.user import User
 from app.repositories.message_repository import not_hidden_for
@@ -101,6 +101,18 @@ class ConversationRepository:
             ).all()
         ) if my_rows else {}
 
+        # Direct chats I deleted stay out of my list until a new message comes.
+        cleared = set(
+            (
+                await self.db.scalars(
+                    select(ConversationClear.conversation_id).where(
+                        ConversationClear.user_id == user_id,
+                        ConversationClear.conversation_id.in_([c.id for c in direct]),
+                    )
+                )
+            ).all()
+        ) if direct else set()
+
         users = {
             u.id: u
             for u in (
@@ -163,6 +175,8 @@ class ConversationRepository:
                 row.update(member_count=counts.get(c.id, 0), my_role=my_rows[c.id].role)
             else:
                 if others[c.id] not in users:
+                    continue
+                if c.id in cleared and c.id not in last_messages:
                     continue
                 row["other_user"] = users[others[c.id]]
             rows.append(row)
