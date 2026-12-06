@@ -63,9 +63,18 @@ class DeleteApi with NoGroupApi implements ChatApi {
   /// What the server returns when a chat is opened.
   final history = <String, List<ChatMessage>>{};
 
+  /// When set, the next messages() call waits on this.
+  Completer<List<ChatMessage>>? holdMessages;
+
   @override
-  Future<List<ChatMessage>> messages(String conversationId, {String? before, int limit = 50}) async =>
-      history[conversationId] ?? [];
+  Future<List<ChatMessage>> messages(String conversationId, {String? before, int limit = 50}) async {
+    final hold = holdMessages;
+    if (hold != null) {
+      holdMessages = null;
+      return hold.future;
+    }
+    return history[conversationId] ?? [];
+  }
   @override
   Future<String> startConversation(String username) async => chat;
   @override

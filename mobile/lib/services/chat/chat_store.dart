@@ -179,6 +179,7 @@ class ChatStore extends ChangeNotifier {
         _forgetConversation(gone);
       }
       _conversations = fresh;
+      _forgotten.removeAll(kept); // back in the list (new message, or started again)
       _sortConversations();
       // Names for "Bob: …" previews and message labels.
       for (final chat in _conversations) {
@@ -698,7 +699,12 @@ class ChatStore extends ChangeNotifier {
     }
   }
 
+  /// Chats deleted on this phone (or elsewhere) that the server has not
+  /// listed again since.
+  final _forgotten = <String>{};
+
   void _forgetConversation(String conversationId) {
+    _forgotten.add(conversationId);
     _conversations.removeWhere((c) => c.id == conversationId);
     _messages.remove(conversationId);
     _groups.remove(conversationId);
@@ -905,6 +911,8 @@ class ChatStore extends ChangeNotifier {
   }
 
   void _mergeMessages(String conversationId, List<ChatMessage> page) {
+    // Deleted while this page was loading: don't bring it back.
+    if (_forgotten.contains(conversationId)) return;
     final list = _messages[conversationId] ??= [];
     final byId = {for (final m in list) if (m.id != null) m.id!: m};
     for (final fresh in page) {
