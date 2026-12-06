@@ -63,6 +63,8 @@ class ReplyPreview(BaseModel):
     deleted_at: datetime | None = None
     # "image" or "pdf" when the quoted message has a file.
     media_kind: str | None = None
+    # The viewer deleted the quoted message for themselves: no text is sent.
+    hidden: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -89,3 +91,12 @@ class MessageResponse(BaseModel):
     media: MediaInfo | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    def hiding_quotes(self, hidden: set) -> "MessageResponse":
+        """Blank the quote if the viewer deleted the quoted message for themselves."""
+        if self.reply_to is None or self.reply_to.id not in hidden:
+            return self
+        quote = ReplyPreview(
+            id=self.reply_to.id, sender_id=self.reply_to.sender_id, content="", hidden=True
+        )
+        return self.model_copy(update={"reply_to": quote})

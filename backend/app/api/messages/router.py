@@ -13,7 +13,7 @@ from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.message_repository import MessageRepository
 from app.schemas.message import MessageCreate, MessageResponse
 from app.services import chat_service
-from app.services.chat_service import ChatError
+from app.services.chat_service import ChatError, hidden_from
 from app.services.membership import other_person
 from app.services.message_service import MessageService
 from app.services.privacy import receipts_between
@@ -85,7 +85,9 @@ async def get_messages(
     except (LookupError, PermissionError) as e:
         raise _http_error(e)
 
-    rows = [MessageResponse.model_validate(m) for m in messages]
+    quoted = [m.reply_to_id for m in messages if m.reply_to_id]
+    hidden = await hidden_from(db, current_user.id, quoted)
+    rows = [MessageResponse.model_validate(m).hiding_quotes(hidden) for m in messages]
     conversation = await db.get(Conversation, conversation_id)
     # Groups always show read ticks; direct chats respect both people's setting.
     if rows and conversation is not None and not conversation.is_group:

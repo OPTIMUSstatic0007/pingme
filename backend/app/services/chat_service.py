@@ -58,8 +58,9 @@ class ChatError(Exception):
         self.status = status
 
 
-def message_json(message: Message) -> dict:
-    return MessageResponse.model_validate(message).model_dump(mode="json")
+def message_json(message: Message, hidden_quotes: set = frozenset()) -> dict:
+    response = MessageResponse.model_validate(message).hiding_quotes(hidden_quotes)
+    return response.model_dump(mode="json")
 
 
 def _other(conversation: Conversation, user_id: UUID) -> UUID:
@@ -185,7 +186,14 @@ async def send_message(
     payload = message_json(message)
     event = {"from": str(sender), "type": "chat.message", "payload": {"message": payload}}
     for recipient in recipients:
-        if not await manager.send_json(str(recipient), event) and recipient in wants_push:
+        frame = event
+        if message.reply_to_id is not None:
+            # Quoting something this person deleted for themselves: no text.
+            async with AsyncSessionLocal() as db:
+                hidden = await hidden_from(db, recipient, [message.reply_to_id])
+            if hidden:
+                frame = {**event, "payload": {"message": message_json(message, hidden)}}
+        if not await manager.send_json(str(recipient), frame) and recipient in wants_push:
             await _push_new_message(recipient, sender, sender_name, message, group_title)
     return message
 
@@ -381,6 +389,17 @@ async def delete_message(user: UUID, message_id: UUID, for_everyone: bool) -> No
             await db.commit()
 
 
+async def hidden_from(db, viewer: UUID, message_ids) -> set[UUID]:
+    """Which of these messages the viewer deleted for themselves."""
+    ids = set(message_ids)
+    if not ids:
+        return set()
+    visible = await db.scalars(
+        select(Message.id).where(Message.id.in_(ids), not_hidden_for(viewer))
+    )
+    return ids - set(visible.all())
+
+
 async def _deliver_pending_deletions(user: UUID) -> None:
     """Tell a reconnecting phone about messages deleted while it was offline."""
     async with AsyncSessionLocal() as db:
@@ -397,8 +416,13 @@ async def _deliver_pending_deletions(user: UUID) -> None:
                 .limit(PENDING_BATCH)
             )
         ).all()
-        told = []
+        # Messages this person already deleted for themselves (one by one or
+        # by deleting the chat): nothing to tell, just mark them done.
+        hidden = await hidden_from(db, user, [m.id for m in messages])
+        told = [m.id for m in messages if m.id in hidden]
         for message in messages:
+            if message.id in hidden:
+                continue
             sent = await manager.send_json(
                 str(user),
                 {
@@ -441,6 +465,7 @@ async def deliver_pending(user: UUID) -> int:
             )
         ).all()
         messages = list(messages) + await _pending_group_messages(db, user)
+        hidden = await hidden_from(db, user, [m.reply_to_id for m in messages if m.reply_to_id])
 
     for message in messages:
         await manager.send_json(
@@ -448,7 +473,7 @@ async def deliver_pending(user: UUID) -> int:
             {
                 "from": str(message.sender_id),
                 "type": "chat.message",
-                "payload": {"message": message_json(message)},
+                "payload": {"message": message_json(message, hidden)},
             },
         )
     await _deliver_pending_deletions(user)

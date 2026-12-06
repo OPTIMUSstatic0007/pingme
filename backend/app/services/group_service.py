@@ -183,13 +183,19 @@ async def delete_group(conversation_id: UUID, user: UUID) -> None:
         conversation, row = await _group_for(db, conversation_id, user)
         _need_admin(row)
         everyone = [m.user_id for m in await members(db, conversation_id)]
-        files = (
-            await db.scalars(select(MediaFile).where(MediaFile.conversation_id == conversation_id))
-        ).all()
-        for media in files:
-            media_service.remove_file(media)
+        files = [
+            media_service.path_of(media)
+            for media in (
+                await db.scalars(
+                    select(MediaFile).where(MediaFile.conversation_id == conversation_id)
+                )
+            ).all()
+        ]
         await db.delete(conversation)  # members, messages and file rows go with it
         await db.commit()
+    # Only once the group is really gone, so a failed delete keeps its files.
+    for path in files:
+        path.unlink(missing_ok=True)
     event = {
         "from": "server",
         "type": "chat.group_deleted",

@@ -944,13 +944,17 @@ class _Quote extends StatelessWidget {
             Text(name, style: TextStyle(color: accent, fontWeight: FontWeight.w700, fontSize: 12.5)),
             const SizedBox(height: 1),
             Text(
-              quote.deleted ? 'This message was deleted' : quote.preview,
+              quote.hidden
+                  ? 'Message not available'
+                  : quote.deleted
+                      ? 'This message was deleted'
+                      : quote.preview,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: text,
                 fontSize: 13.5,
-                fontStyle: quote.deleted ? FontStyle.italic : FontStyle.normal,
+                fontStyle: quote.deleted || quote.hidden ? FontStyle.italic : FontStyle.normal,
               ),
             ),
           ],

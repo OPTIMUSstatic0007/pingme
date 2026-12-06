@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pingme/services/chat/chat_cache.dart';
@@ -132,5 +134,26 @@ void main() {
 
     expect(listed(), contains(tripId));
     expect(store.messagesFor(tripId), isNotEmpty);
+  });
+
+  test('a chat still loading when it is deleted is not written back', () async {
+    final late = Completer<List<ChatMessage>>();
+    api.holdMessages = late;
+    final opening = store.open(chat);
+
+    await store.deleteChat(chat);
+    late.complete([ChatMessage.fromJson((incoming('m9', chat)['payload'] as Map)['message'] as Map<String, dynamic>)]);
+    await opening;
+    await store.saveNow();
+
+    expect(store.messagesFor(chat), isEmpty);
+    expect((await cache.load()).messages.containsKey(chat), isFalse);
+  });
+
+  test('a hidden quote comes through and survives the phone copy', () {
+    final quote = ReplyPreview.fromJson({'id': 'q1', 'sender_id': bob, 'content': '', 'hidden': true});
+    expect(quote.hidden, isTrue);
+    expect(ReplyPreview.fromJson(quote.toJson()).hidden, isTrue);
+    expect(ReplyPreview.fromJson({'id': 'q2', 'sender_id': bob, 'content': 'hi'}).hidden, isFalse);
   });
 }

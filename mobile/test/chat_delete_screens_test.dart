@@ -6,6 +6,7 @@ import 'package:pingme/screens/chat_screen.dart';
 import 'package:pingme/services/api/api_client.dart';
 import 'package:pingme/services/auth/auth_service.dart';
 import 'package:pingme/services/call/call_controller.dart';
+import 'package:pingme/services/chat/chat_models.dart';
 import 'package:pingme/services/chat/chat_store.dart';
 import 'package:pingme/ui/theme.dart';
 import 'delete_api.dart';
@@ -155,5 +156,26 @@ void main() {
 
     expect(find.byType(ChatScreen), findsNothing);
     expect(find.text('open'), findsOneWidget);
+  });
+
+  testWidgets('a quote of a message I deleted shows as not available', (tester) async {
+    api.history[chat] = [
+      ChatMessage(
+        id: 'r1',
+        clientId: 'r1',
+        conversationId: chat,
+        senderId: bob,
+        content: 'remember this?',
+        createdAt: DateTime.now(),
+        replyTo: ReplyPreview(id: 'old', senderId: bob, content: '', hidden: true),
+      ),
+    ];
+    await tester.pumpWidget(MaterialApp(
+      home: ChatScreen(conversationId: chat, store: store, realtime: OfflineRealtime(auth), calls: calls),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('remember this?'), findsOneWidget);
+    expect(find.text('Message not available'), findsOneWidget);
   });
 }

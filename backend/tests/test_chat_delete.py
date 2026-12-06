@@ -181,3 +181,146 @@ def test_starting_the_chat_again_brings_it_back_empty(client):
     row = row_for(client, alice, chat)
     assert row is not None and row["last_message"] is None
     assert history(client, alice, chat) == []
+
+
+# --- follow-ups: reply quotes, pending deletions, group delete internals -------
+
+
+def reply(client, user, conversation_id, text, reply_to_id):
+    return say(client, user, conversation_id, text, reply_to_id=reply_to_id)
+
+
+def test_reply_to_a_cleared_message_hides_the_quote_for_me_only(client):
+    alice, bob = new_user(client), new_user(client)
+    chat = chat_between(client, alice, bob)
+    old = say(client, bob, chat, "secret plan")
+    delete_chat(client, alice, chat)
+
+    with online(client, alice) as (ws,):
+        reply(client, bob, chat, "remember this?", old["id"])
+        live = ws.receive_json()
+
+    assert live["type"] == "chat.message"
+    quote = live["payload"]["message"]["reply_to"]
+    assert quote["hidden"] is True and quote["content"] == ""
+    [mine] = history(client, alice, chat)
+    assert mine["reply_to"]["hidden"] is True and mine["reply_to"]["content"] == ""
+    theirs = history(client, bob, chat)[-1]
+    assert theirs["reply_to"]["content"] == "secret plan"
+    assert theirs["reply_to"]["hidden"] is False
+
+
+def test_reply_to_a_message_deleted_for_me_hides_the_quote(client):
+    from tests.test_stage3 import delete
+
+    alice, bob = new_user(client), new_user(client)
+    chat = chat_between(client, alice, bob)
+    old = say(client, bob, chat, "embarrassing")
+    assert delete(client, alice, old["id"], for_everyone=False).status_code == 204
+
+    reply(client, bob, chat, "lol", old["id"])
+
+    [mine] = history(client, alice, chat)
+    assert mine["reply_to"]["hidden"] is True and mine["reply_to"]["content"] == ""
+
+
+def test_offline_delivery_also_hides_the_quote(client):
+    alice, bob = new_user(client), new_user(client)
+    chat = chat_between(client, alice, bob)
+    old = say(client, bob, chat, "secret plan")
+    with online(client, alice):
+        delete_chat(client, alice, chat)
+    reply(client, bob, chat, "remember this?", old["id"])  # alice is offline
+
+    with online(client, alice) as (ws,):
+        frame = ws.receive_json()
+    assert frame["type"] == "chat.message"
+    assert frame["payload"]["message"]["reply_to"]["hidden"] is True
+
+
+def test_no_deletion_notices_for_messages_i_cleared(client, monkeypatch):
+    from uuid import UUID
+
+    import psycopg
+
+    from app.services import chat_service
+    from tests.conftest import sync_db_url
+    from tests.test_stage3 import delete
+
+    alice, bob = new_user(client), new_user(client)
+    chat = chat_between(client, alice, bob)
+    old = say(client, bob, chat, "old")
+    delete_chat(client, alice, chat)
+    new = say(client, bob, chat, "new")
+    assert delete(client, bob, old["id"], for_everyone=True).status_code == 204
+    assert delete(client, bob, new["id"], for_everyone=True).status_code == 204
+
+    sent = []
+
+    async def record(user_id, frame):
+        sent.append(frame)
+        return True
+
+    monkeypatch.setattr(chat_service.manager, "send_json", record)
+    client.portal.call(chat_service._deliver_pending_deletions, UUID(alice["id"]))
+
+    assert [f["payload"]["message_id"] for f in sent if f["type"] == "chat.deleted"] == [new["id"]]
+    with psycopg.connect(sync_db_url()) as db:
+        (notified,) = db.execute(
+            "SELECT deletion_notified FROM messages WHERE id = %s", (old["id"],)
+        ).fetchone()
+    assert notified is True  # not left pending to block later notices
+
+
+def test_group_delete_lets_the_database_remove_messages(client):
+    from sqlalchemy import event
+
+    from app.database.session import engine
+
+    alice, bob = new_user(client), new_user(client)
+    gid = make_group(client, alice, bob)["id"]
+    for i in range(3):
+        say(client, bob, gid, f"m{i}")
+
+    statements = []
+
+    def capture(conn, cursor, statement, *args):
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", capture)
+    try:
+        assert client.delete(f"/groups/{gid}", headers=alice["headers"]).status_code == 204
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", capture)
+
+    loads = [s for s in statements if s.lstrip().upper().startswith("SELECT") and "FROM messages" in s]
+    assert loads == []
+    assert client.get(f"/messages/{gid}", headers=bob["headers"]).status_code in (403, 404)
+
+
+def test_group_files_are_kept_if_the_delete_fails(client, monkeypatch):
+    from app.services import group_service
+    from app.services.media_service import media_dir
+
+    alice, bob = new_user(client), new_user(client)
+    gid = make_group(client, alice, bob)["id"]
+    uploaded = upload(client, alice, gid, JPEG)
+    assert uploaded.status_code == 201, uploaded.text
+    media = uploaded.json()
+
+    real_session = group_service.AsyncSessionLocal
+
+    def failing_session():
+        session = real_session()
+
+        async def boom():
+            raise RuntimeError("database went away")
+
+        session.commit = boom
+        return session
+
+    monkeypatch.setattr(group_service, "AsyncSessionLocal", failing_session)
+    with pytest.raises(RuntimeError):
+        client.delete(f"/groups/{gid}", headers=alice["headers"])
+
+    assert (media_dir() / media["id"]).exists()

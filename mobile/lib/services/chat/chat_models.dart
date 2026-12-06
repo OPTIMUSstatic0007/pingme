@@ -4,7 +4,14 @@ enum MessageStatus { pending, sent, delivered, read, failed }
 
 /// The quoted message shown above a reply.
 class ReplyPreview {
-  ReplyPreview({required this.id, required this.senderId, required this.content, this.deletedAt, this.mediaKind});
+  ReplyPreview({
+    required this.id,
+    required this.senderId,
+    required this.content,
+    this.deletedAt,
+    this.mediaKind,
+    this.hidden = false,
+  });
 
   factory ReplyPreview.fromJson(Map<String, dynamic> json) => ReplyPreview(
         id: json['id'] as String,
@@ -12,6 +19,7 @@ class ReplyPreview {
         content: json['content'] as String,
         deletedAt: ChatMessage._date(json['deleted_at']),
         mediaKind: json['media_kind'] as String?,
+        hidden: json['hidden'] == true,
       );
 
   factory ReplyPreview.of(ChatMessage message) => ReplyPreview(
@@ -30,6 +38,9 @@ class ReplyPreview {
   /// "image" or "pdf" when the quoted message has a file.
   final String? mediaKind;
 
+  /// I deleted the quoted message for myself, so the server sent no text.
+  final bool hidden;
+
   bool get deleted => deletedAt != null;
 
   /// What to show for the quoted message.
@@ -41,6 +52,7 @@ class ReplyPreview {
         'content': content,
         'deleted_at': deletedAt?.toUtc().toIso8601String(),
         if (mediaKind != null) 'media_kind': mediaKind,
+        if (hidden) 'hidden': true,
       };
 }
 

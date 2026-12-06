@@ -87,6 +87,8 @@ class Conversation(Base):
         "Message",
         back_populates="conversation",
         cascade="all, delete-orphan",
+        # The database removes them (ON DELETE CASCADE); don't load them first.
+        passive_deletes=True,
     )
 
     @property
